@@ -142,16 +142,28 @@ def tag_line(rel, n, comment):
     return f
 
 
-def pdf_with(rel, lines):
+def pdf_with(rel, lines, fonts=("Helvetica", "Courier")):
     """A one-page PDF of the given (y, text) lines in 12 pt Helvetica at x = 72, or (y, text, size,
     x) runs, or (y, text, size, x, 2) runs in Courier, as a listing's run is, for the PDF rules,
-    which read what pdftotext and pdftohtml see: a built PDF cannot be mutated in place."""
+    which read what pdftotext and pdftohtml see: a built PDF cannot be mutated in place. fonts are
+    the page's fonts /F1, /F2, ..., none of them embedded: a base font name each, or "Type3" for a
+    Type 3 font of one glyph, a filled square for the letter a."""
     def f(d):
         body = "".join(f"BT /F{font} {size} Tf {x} {y} Td ({t.replace('(', '').replace(')', '')}) Tj ET\n" for y, t, size, x, font in ((*l, 12, 72, 1)[:5] if len(l) == 2 else (*l, 1)[:5] if len(l) == 4 else l for l in lines))
+        res = " ".join(f"/F{i} {4 + i} 0 R" for i in range(1, len(fonts) + 1))
         objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
-                f"<< /Length {len(body)} >>\nstream\n{body}endstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-                "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"]
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << {res} >> >> >>",
+                f"<< /Length {len(body)} >>\nstream\n{body}endstream"]
+        extra = []
+        for n in fonts:
+            if n == "Type3":
+                glyph = "1000 0 0 0 750 750 d1 0 0 750 750 re f\n"
+                extra.append(f"<< /Length {len(glyph)} >>\nstream\n{glyph}endstream")
+                objs.append(f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a {4 + len(fonts) + len(extra)} 0 R >> "
+                            "/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] /Resources << >> >>")
+            else:
+                objs.append(f"<< /Type /Font /Subtype /Type1 /BaseFont /{n} >>")
+        objs += extra
         out, offsets = "%PDF-1.4\n", []
         for i, o in enumerate(objs, 1):
             offsets.append(len(out))
@@ -567,6 +579,8 @@ MUTATIONS = [
     ("a gap marker printed in the final build fails", "pdf-parts", pdf_with("tiny.pdf", [(700, "Proving takes [missing] on a laptop.")]), "[missing] is printed in the PDF", {"args": "--doc tiny --phase submit"}),
     ("a todo printed in the final build fails", "pdf-parts", pdf_with("tiny.pdf", [(700, "TODO: the proving time")]), "1 TODO still printed in the PDF", {"args": "--doc tiny --phase submit"}),
     ("a todo printed in the draft is a notice", "pdf-parts", pdf_with("draft.pdf", [(700, "TODO: the proving time")]), "the draft shows them", {"args": "--doc draft --phase submit"}),
+    # a Type 3 font, as a figure export brings, prints in the cases seen: a warning that names the export setting, not a failure
+    ("a Type 3 font is a warning", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (650, "aaa", 12, 72, 3)], ("Helvetica", "Courier", "Type3")), " warn 1 Type 3 font", {"args": "--doc tiny --phase submit"}),
     ("pdf-parts without a PDF is skipped", "pdf-parts", lambda d: None, "skipped", {"args": "--doc nosuchdoc --phase submit", "fresh": True}),
     # a math script is set small by design and touches its base; a figure label stands alone
     ("a math subscript is not small text", "pdf-smalltext", pdf_with("tiny.pdf", [(700, "w", 10, 72), (698, "t+1", 6, 80)]), "!below 10 pt", {"args": "--doc tiny --phase submit", "exit": 0}),

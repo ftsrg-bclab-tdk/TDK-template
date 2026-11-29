@@ -58,7 +58,7 @@ local function is_serif(fam)
 end
 local function is_times(fam) fam = fam:lower(); return fam:find("times", 1, true) or fam:find("termes", 1, true) or fam:find("nimbus", 1, true) or fam:find("newtx", 1, true) or fam:find("liberation serif", 1, true) end
 
-rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (our safeguard, from the faculty's thesis guideline), with title and author metadata, all fonts embedded and none Type 3", function()
+rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (our safeguard, from the faculty's thesis guideline), with title and author metadata and all fonts embedded; a Type 3 font is a warning", function()
   if not C.exists(pdf()) then fail(nil, nil, "no " .. pdf() .. ": build first"); return end
   if not C.have("pdfinfo") then C.skip("pdfinfo not installed (poppler-utils)"); return end
   local info = C.run(string.format("pdfinfo %q", pdf())) or ""
@@ -73,14 +73,21 @@ rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (
   if size > 15 * 1024 * 1024 then fail(nil, nil, string.format("PDF is %.1f MB; we allow 15 MB, the limit in the faculty's thesis guideline", size / 1048576))
   elseif size > 10 * 1024 * 1024 then warn(nil, nil, string.format("PDF is %.1f MB; we allow 15 MB, the limit in the faculty's thesis guideline", size / 1048576)) end
   local fonts = C.run(string.format("pdffonts %q", pdf())) or ""
-  local n = 0
+  local n, type3 = 0, 0
   for l in fonts:gmatch("[^\n]+") do
     n = n + 1
     if n > 2 then
       local name, typ, emb = l:match("^(%S+)%s+(.-)%s+%S+%s+(%a+)%s+%a+%s+%a+%s+%d+")
       if emb == "no" then fail(nil, nil, "font not embedded: " .. (name or l)) end
-      if typ and typ:match("Type 3") then fail(nil, nil, "Type 3 font (bitmap): " .. (name or l)) end
+      if typ and typ:match("Type 3") then type3 = type3 + 1 end
     end
+  end
+  -- a Type 3 font draws its glyphs as PDF procedures, and pdffonts names it [none]. In the
+  -- first-place papers they came from figure exports, were vector and printed without fault; a
+  -- Type 3 font can also be a bitmap, which prints blurred, so it is worth a look, not a failure
+  if type3 > 0 then
+    warn(nil, nil, string.format("%d Type 3 font%s, usually a figure's text exported as drawn glyphs: check that the figure prints sharp", type3, type3 == 1 and "" or "s"),
+      "to avoid them, export the figure with its text in embedded TrueType or Type 1 fonts: in Matplotlib, try pdf.fonttype: 42; from a diagram tool, a vector PDF with the fonts embedded")
   end
   local pages = tonumber(info:match("Pages:%s*(%d+)")) or 0
   return string.format("pages=%d size=%.1fMB", pages, size / 1048576)
