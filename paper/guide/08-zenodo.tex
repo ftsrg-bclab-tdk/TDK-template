@@ -54,6 +54,7 @@ The packager exports the selected bytes and their provenance. It does not export
   \item Publish only the paper material that the manifest deliberately selects. Selected paper files require strict submission evidence; ordinary advisory writing CI is not sufficient for that release.
   \item Keep secrets and test keys in ignored local state. Rotate a credential that was committed; deleting a current file does not remove it from Git history. Use relative reproduction paths rather than machine-specific paths.
   \item Check that the README explains the selected files, commands, limits and results mapping. Review third-party attribution and redistribution rights for code, data, fonts and artwork. Hashes identify bytes; they do not establish permission to publish them.
+  \item When the data cannot be published, archive the code, the scripts, the raw results and the hashes of the samples. Add one sentence to the README that names the data owner and says how others can request access.
 \end{itemize}
 Use \path{code/scripts/publishing-checklist.md} to record this review, optionally in a private \path{code/PUBLISHING.md}. The checklist records advisor review; creating it does not enable a workflow. The code hygiene checker is a supplementary local check, not the release gate. Student-writable workflows do not enforce advisor approval, so the student and advisor must complete that review before publication.
 
