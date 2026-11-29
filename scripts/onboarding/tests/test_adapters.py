@@ -33,9 +33,32 @@ class FakeGithub:
         self.receipt = None
         self.template_head = "a" * 40
         self.files = {p: (SCRIPTS.parent / p).read_text() for p in ("README.md", "paper/README.md", "paper/draft.tex")}
+        self.immutable = False
+        self.conflicts = 0  # HTTP 409 answers while the generated repository settles
+        self.staged = {}
 
     def request(self, method, endpoint, body=None):
         self.calls.append((method, endpoint, body))
+        if self.target and "onboarding-pilot-" in endpoint and self.conflicts:
+            self.conflicts -= 1
+            raise provision.GithubError(409)
+        if endpoint.endswith("/immutable-releases"):
+            if method == "PUT":
+                self.immutable = True
+                return 204, None
+            return (200, {"enabled": True, "enforced_by_owner": False}) if self.immutable else (404, {})
+        if endpoint.endswith("/git/trees") and method == "POST":
+            self.staged = {item["path"]: item["content"] for item in body["tree"]}
+            return 201, {"sha": "tree-sha"}
+        if endpoint.endswith("/git/commits") and method == "POST":
+            return 201, {"sha": "c" * 40}
+        if "/git/refs/heads/" in endpoint and method == "PATCH":
+            for path, text in self.staged.items():
+                if path == "project.json":
+                    self.config = json.loads(text)
+                else:
+                    self.files[path] = text
+            return 200, {"object": {"sha": body["sha"]}}
         if endpoint == "user":
             return 200, {"login": "advisor", "id": 1, "two_factor_authentication": self.two_factor}
         if "/memberships/" in endpoint:
@@ -45,7 +68,7 @@ class FakeGithub:
         if endpoint == "repos/FTSRG-BCLab-TDK/TDK-template":
             return 200, {"is_template": True}
         if "/commits/" in endpoint:
-            return 200, {"sha": self.template_head}
+            return 200, {"sha": self.template_head, "commit": {"tree": {"sha": "head-tree"}}}
         if "/git/trees/" in endpoint:
             return 200, {"truncated": False, "tree": [{"path": path, "mode": "100644", "type": "blob", "sha": "paper"} for path in ("paper/draft.tex", "project.json", "README.md", "paper/README.md")]}
         if "/contents/" in endpoint and not endpoint.endswith("/contents/project.json"):
@@ -88,6 +111,18 @@ class AdapterTests(unittest.TestCase):
         self.assertFalse(calls)
         self.assertIn("docker.io", plan["commands"][-1])
         self.assertFalse(any("upgrade" in cmd for cmd in plan["commands"]))
+
+    def test_install_plan_follows_id_like_to_base_adapter(self):
+        distro, like = platforms.os_release('NAME="Omarchy"\nID=omarchy\nID_LIKE=arch\n')
+        self.assertEqual((distro, like), ("omarchy", ["arch"]))
+        plan = platforms.plan({"system": "Linux", "distro": distro, "like": like, "wsl": False}, "engine", lambda _: None)
+        self.assertEqual(plan["commands"][0][:3], ["sudo", "pacman", "-S"])
+        self.assertFalse(any("No tested package adapter" in step for step in plan["manual"]))
+        mint = platforms.os_release('ID=linuxmint\nID_LIKE="ubuntu debian"\n')
+        plan = platforms.plan({"system": "Linux", "distro": mint[0], "like": mint[1], "wsl": False}, "engine", lambda _: None)
+        self.assertEqual(plan["commands"][0], ["sudo", "apt-get", "update"])
+        plan = platforms.plan({"system": "Linux", "distro": "gentoo", "like": [], "wsl": False}, "engine", lambda _: None)
+        self.assertTrue(any("No tested package adapter" in step for step in plan["manual"]))
 
     def test_install_failure_stops_before_later_commands(self):
         plan = {"commands": [["one"], ["two"]], "manual": []}
@@ -153,7 +188,7 @@ class AdapterTests(unittest.TestCase):
         receipt = json.loads((self.root / ".onboarding/provision.json").read_text())
         self.assertEqual(receipt["template_baseline_sha"], "a" * 40)
         self.assertEqual(sum(endpoint == "repos/FTSRG-BCLab-TDK/TDK-template/commits/main" for _, endpoint, _ in fake.calls), 1)
-        self.assertEqual(sum(method == "POST" for method, _, _ in fake.calls), 1)
+        self.assertEqual(sum(endpoint.endswith("/generate") for _, endpoint, _ in fake.calls), 1)
         for path in ("README.md", "paper/README.md"):
             from readme.badges import invalidated
             original = (SCRIPTS.parent / path).read_text()
@@ -180,7 +215,7 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "captured template baseline"):
             provision.provision_pilot(fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root,
                 execute=True, persist=lambda value: setattr(fake, "receipt", value))
-        self.assertFalse(any(method == "PUT" for method, _, _ in fake.calls))
+        self.assertFalse(any(method in ("PUT", "PATCH") for method, _, _ in fake.calls))
         self.assertEqual(fake.receipt["template_baseline_sha"], "a" * 40)
 
     def test_provision_preview_never_calls_api(self):
@@ -205,10 +240,86 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(result["status"], "verified")
         self.assertEqual(fake.config["role"], "project")
         self.assertEqual(fake.config["repository"], desired["repository"])
-        self.assertEqual(sum(method == "POST" for method, _, _ in fake.calls), 1)
+        self.assertEqual(sum(endpoint.endswith("/generate") for _, endpoint, _ in fake.calls), 1)
         self.assertEqual(fake.config["components"], self.config["components"])
         provision.provision_pilot(fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root, execute=True, prior=fake.receipt, persist=lambda value: setattr(fake, "receipt", value))
-        self.assertEqual(sum(method == "PUT" for method, _, _ in fake.calls), 3)
+        # The rerun observes the finished state and writes nothing.
+        self.assertEqual(sum(method == "PATCH" for method, _, _ in fake.calls), 1)
+        self.assertEqual(sum(method == "PUT" for method, _, _ in fake.calls), 1)  # immutable releases only
+
+    def test_provision_writes_identity_and_both_readmes_in_one_commit(self):
+        from readme.badges import invalidated
+        fake = FakeGithub(self.config)
+        desired = copy.deepcopy(self.config)
+        desired["repository"] = "FTSRG-BCLab-TDK/onboarding-pilot-example"
+        provision.provision_pilot(fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root, execute=True,
+                                  persist=lambda value: setattr(fake, "receipt", value))
+        (tree_call,) = [body for method, endpoint, body in fake.calls if endpoint.endswith("/git/trees") and method == "POST"]
+        self.assertEqual([item["path"] for item in tree_call["tree"]], ["README.md", "paper/README.md", "project.json"])
+        self.assertEqual(tree_call["base_tree"], "head-tree")
+        (commit,) = [body for method, endpoint, body in fake.calls if endpoint.endswith("/git/commits")]
+        self.assertEqual(commit["parents"], [fake.template_head])
+        (ref,) = [body for method, endpoint, body in fake.calls if method == "PATCH"]
+        self.assertEqual(ref, {"sha": "c" * 40, "force": False})
+        self.assertFalse(any("/contents/" in endpoint for method, endpoint, _ in fake.calls if method == "PUT"))
+        self.assertEqual(fake.config, {**desired, "role": "project"})
+        self.assertEqual(fake.files["README.md"], invalidated((SCRIPTS.parent / "README.md").read_text()))
+
+    def test_provision_enables_immutable_releases_with_readback(self):
+        fake = FakeGithub(self.config)
+        desired = copy.deepcopy(self.config)
+        desired["repository"] = "FTSRG-BCLab-TDK/onboarding-pilot-example"
+        provision_args = (fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root)
+        persist = lambda value: setattr(fake, "receipt", value)
+        result = provision.provision_pilot(*provision_args, execute=True, persist=persist)
+        self.assertTrue(fake.immutable)
+        self.assertTrue(result["immutable_releases"])
+        releases = [(m, e) for m, e, _ in fake.calls if e.endswith("/immutable-releases")]
+        self.assertEqual([m for m, _ in releases], ["GET", "PUT", "GET"])
+        # A setting that does not stick is reported, never recorded as verified.
+        fake = FakeGithub(self.config)
+        original = fake.request
+        fake.request = lambda method, endpoint, body=None: (204, None) if method == "PUT" and endpoint.endswith("/immutable-releases") else original(method, endpoint, body)
+        with self.assertRaisesRegex(ValueError, "Immutable releases were not verified"):
+            provision.provision_pilot(fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root, execute=True, persist=persist)
+
+    def test_provision_preflight_names_every_missing_org_setting_without_mutating(self):
+        fake = FakeGithub(self.config)
+        original = fake.request
+        def request(method, endpoint, body=None):
+            if endpoint == "orgs/FTSRG-BCLab-TDK":
+                return 200, {"two_factor_requirement_enabled": False}
+            if endpoint == "repos/FTSRG-BCLab-TDK/TDK-template":
+                return 200, {"is_template": False}
+            return original(method, endpoint, body)
+        fake.request = request
+        desired = copy.deepcopy(self.config)
+        desired["repository"] = "FTSRG-BCLab-TDK/onboarding-pilot-example"
+        with self.assertRaises(ValueError) as caught:
+            provision.provision_pilot(fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root, execute=True,
+                                      persist=lambda value: setattr(fake, "receipt", value))
+        message = str(caught.exception)
+        self.assertIn("Settings -> Authentication security -> Require two-factor authentication", message)
+        self.assertIn("FTSRG-BCLab-TDK/TDK-template -> Settings -> General -> Template repository", message)
+        self.assertFalse(any(method != "GET" for method, _, _ in fake.calls))
+
+    def test_provision_retries_409_after_generation_then_asks_for_rerun(self):
+        desired = copy.deepcopy(self.config)
+        desired["repository"] = "FTSRG-BCLab-TDK/onboarding-pilot-example"
+        persist = lambda value: None
+        fake = FakeGithub(self.config)
+        fake.conflicts = 3
+        with patch.object(provision.time, "sleep") as sleep:
+            self.assertEqual(provision.provision_pilot(fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root,
+                                                       execute=True, persist=persist)["status"], "verified")
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 2, 4])
+        self.assertEqual(sum(endpoint.endswith("/generate") for _, endpoint, _ in fake.calls), 1)
+        fake = FakeGithub(self.config)
+        fake.conflicts = 100
+        with patch.object(provision.time, "sleep") as sleep, self.assertRaisesRegex(ValueError, "rerun --provision-pilot"):
+            provision.provision_pilot(fake, desired, "FTSRG-BCLab-TDK/TDK-template", self.root, execute=True, persist=persist)
+        self.assertLess(sum(c.args[0] for c in sleep.call_args_list), 60)
+        self.assertFalse(any(method in ("PUT", "PATCH") for method, _, _ in fake.calls))
 
     def test_provision_2fa_and_remote_edit_fail_closed(self):
         fake = FakeGithub(self.config)

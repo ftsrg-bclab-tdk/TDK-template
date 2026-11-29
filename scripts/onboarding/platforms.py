@@ -4,22 +4,37 @@ from pathlib import Path
 import shutil
 
 
+# Package adapter per os-release ID. Derivatives such as Omarchy (ID=omarchy,
+# ID_LIKE=arch) reach their base adapter through ID_LIKE.
+ADAPTERS = {"ubuntu": "apt", "debian": "apt", "arch": "pacman"}
+
+
+def os_release(text):
+    """Return (ID, ID_LIKE list) from os-release text."""
+    values = {}
+    for line in text.splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            values[key.strip()] = value.strip().strip("\"'")
+    return values.get("ID", ""), values.get("ID_LIKE", "").split()
+
+
 def host():
     system = platform.system()
     release = platform.release().lower()
-    distro = ""
+    distro, like = "", []
     path = Path("/etc/os-release")
     if system == "Linux" and path.exists():
-        for line in path.read_text().splitlines():
-            if line.startswith("ID="):
-                distro = line[3:].strip('"')
-    return {"system": system, "distro": distro, "wsl": "microsoft" in release}
+        distro, like = os_release(path.read_text())
+    return {"system": system, "distro": distro, "like": like, "wsl": "microsoft" in release}
 
 
 def plan(facts, runtime, which=shutil.which):
     if runtime not in {"existing", "engine", "desktop"}:
         raise ValueError("Choose existing, engine or desktop Docker runtime explicitly")
     system, distro, wsl = facts["system"], facts["distro"], facts["wsl"]
+    # ID wins over ID_LIKE; ID_LIKE is ordered from closest to most distant relative.
+    adapter = next((ADAPTERS[x] for x in [distro, *facts.get("like", [])] if x in ADAPTERS), None)
     commands, manual = [], []
     tools = [name for name in ("git", "python3", "gh") if not which(name)]
     docker_missing = not which("docker")
@@ -33,13 +48,13 @@ def plan(facts, runtime, which=shutil.which):
                 commands.append(["brew", "install", *["python" if x == "python3" else x for x in tools]])
             if runtime == "desktop" and docker_missing:
                 commands.append(["brew", "install", "--cask", "docker-desktop"])
-    elif system == "Linux" and distro in {"ubuntu", "debian"}:
+    elif system == "Linux" and adapter == "apt":
         packages = tools[:]
         if runtime == "engine" and docker_missing:
             packages.append("docker.io")
         if packages:
             commands += [["sudo", "apt-get", "update"], ["sudo", "apt-get", "install", *packages]]
-    elif system == "Linux" and distro == "arch":
+    elif system == "Linux" and adapter == "pacman":
         packages = [{"python3": "python", "gh": "github-cli"}.get(x, x) for x in tools]
         if runtime == "engine" and docker_missing:
             packages.append("docker")
