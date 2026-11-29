@@ -118,7 +118,7 @@ def main():
     if is_publish:
         require(bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}",inputs["operation_id"])),"Invalid operation ID")
         require(bool(re.fullmatch(r"[0-9a-f]{64}",inputs["receipt_sha256"])),"Expected reviewed receipt SHA256")
-        require(inputs["phase"] in ("stage","reconcile","publish","receipt"),"Unsupported publication phase")
+        require(inputs["phase"] in ("stage","reconcile","publish","receipt","abandon"),"Unsupported publication phase")
         require(inputs["environment"] in ("sandbox","production"),"Unsupported Zenodo environment")
         require(bool(os.environ.get("ZENODO_TOKEN")),"Student Zenodo token is not configured")
         http=HTTP("https://api.github.com",os.environ["REGISTRY_GITHUB_TOKEN"])

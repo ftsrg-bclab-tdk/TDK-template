@@ -30,6 +30,8 @@ class FakeZenodo:
 
     def get(self, dep):
         self.calls.append(('get', dep))
+        if dep not in self.deposits:
+            raise RemoteError(404)
         return copy.deepcopy(self.deposits[dep])
 
     def create(self, metadata):
@@ -73,6 +75,14 @@ class FakeZenodo:
         self.trip('delete_inherited', True)
         self.deposits[dep]['files'] = [f for f in self.deposits[dep]['files'] if f['id'] != file_id]
         self.trip('delete_inherited')
+
+    def delete(self, dep):
+        self.calls.append(('abandon', dep))
+        self.trip('abandon', True)
+        if self.deposits[dep]['submitted']:
+            raise RemoteError(403)
+        del self.deposits[dep]
+        self.trip('abandon')
 
     def publish(self, dep):
         self.calls.append(('publish', dep))
@@ -310,6 +320,17 @@ class PublisherTests(unittest.TestCase):
                 actual['resource_type'] = {'type': kind, 'subtype': 'other'}
                 self.assertFalse(metadata_matches(actual, desired))
 
+    def test_license_compares_spdx_and_zenodo_identifiers(self):
+        for stored in ('mit-license', 'MIT', {'id': 'mit'}, {'id': 'mit-license'}):
+            for reviewed in ('MIT', 'mit', 'mit-license'):
+                with self.subTest(stored=stored, reviewed=reviewed):
+                    self.assertTrue(metadata_matches({**self.metadata, 'license': stored},
+                                                     {**self.metadata, 'license': reviewed}))
+        self.assertTrue(metadata_matches({**self.metadata, 'license': {'id': 'cc-by-4.0'}},
+                                         {**self.metadata, 'license': 'CC-BY-4.0'}))
+        self.assertFalse(metadata_matches({**self.metadata, 'license': 'mit-license'},
+                                          {**self.metadata, 'license': 'Apache-2.0'}))
+
     def test_invalid_and_conflicting_type_representations_rejected(self):
         invalid = [{}, {'upload_type': 'unknown'}, {'upload_type': 'publication'},
                    {'upload_type': 'software', 'image_type': 'figure'},
@@ -392,6 +413,10 @@ class PublisherTests(unittest.TestCase):
         with patch.object(sys,'argv',args), patch.dict(os.environ,{'ZENODO_TOKEN':'synthetic-secret'}), patch('publisher.Zenodo',return_value=self.api), patch('builtins.print'):
             main()
         self.assertEqual(json.loads(out.read_bytes())['status'],'staged')
+        args[args.index('stage')]='abandon'
+        with patch.object(sys,'argv',args), patch.dict(os.environ,{'ZENODO_TOKEN':'synthetic-secret'}), patch('publisher.Zenodo',return_value=self.api), patch('builtins.print'):
+            main()
+        self.assertEqual(json.loads(out.read_bytes())['schema'],'publication-abandon/v1')
         context['kind']='external-inputs'
         with self.assertRaises(ValueError):
             validate_context(context,self.bundle,42)
@@ -423,6 +448,163 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service('study-2',bundle,expected).recover('research',digest(encode(state)),adoption_id=102)
         self.assertEqual(self.mutation_count('metadata'),0)
+
+    def corrected_bundle(self):
+        self.metadata['title'] = 'Synthetic test only, corrected after review'
+        self.fixture.write('meta.json', encode(self.metadata))
+        self.fixture.commit()
+        self.fixture.run_pack('corrected')
+        path = self.root/'corrected'
+        expected = digest((path/'receipt.json').read_bytes())
+        return read_bundle(path, expected), expected
+
+    def test_abandon_rejected_draft_allows_corrected_stage(self):
+        self.service().run('stage')
+        bundle, expected = self.corrected_bundle()
+        with self.assertRaisesRegex(ValueError, 'abandon its unpublished draft'):
+            self.service('study-2', bundle, expected).run('stage')
+        result = self.service().abandon()
+        self.assertEqual(result['records'], {'research': {'status': 'abandoned', 'deposition_id': 101}})
+        self.assertNotIn(101, self.api.deposits)
+        self.assertEqual(self.service().abandon()['status'], 'abandoned')
+        self.assertEqual(self.mutation_count('abandon'), 1)
+        with self.assertRaisesRegex(ValueError, 'abandoned'):
+            self.service().run('stage')
+        staged = self.service('study-2', bundle, expected).run('stage')
+        self.assertEqual(staged['status'], 'staged')
+        self.assertEqual(self.api.deposits[102]['metadata']['title'], self.metadata['title'])
+        self.assertEqual(self.mutation_count('newversion'), 0)
+        with self.assertRaisesRegex(ValueError, 'Unknown operation'):
+            self.service('never-staged').abandon()
+
+    def test_abandon_refuses_submitted_or_published_records(self):
+        self.service().run('stage')
+        self.api.deposits[101].update(submitted=True, state='done')
+        with self.assertRaises(PublicationIncomplete) as refused:
+            self.service().abandon()
+        self.assertRegex(refused.exception.errors['research'], 'submitted or published')
+        self.assertEqual(refused.exception.receipt['status'], 'incomplete')
+        self.assertEqual(self.store.read()[0]['operations']['study-1']['records']['research']['status'], 'staged')
+        self.assertEqual(self.service().run('reconcile')['status'], 'published')
+        with self.assertRaises(PublicationIncomplete) as refused:
+            self.service().abandon()
+        self.assertRegex(refused.exception.errors['operation'], 'published record')
+        self.assertEqual(self.mutation_count('abandon'), 0)
+        self.assertIn(101, self.api.deposits)
+
+    def test_interrupted_abandon_finishes_on_rerun(self):
+        for failure, deletes in ((('abandon', False), 1), (('abandon', True), 2)):
+            with self.subTest(failure=failure):
+                self.setUp()
+                self.service().run('stage')
+                self.api.failure = failure
+                with self.assertRaises(PublicationIncomplete):
+                    self.service().abandon()
+                record = self.store.read()[0]['operations']['study-1']['records']['research']
+                self.assertEqual(record['pending']['action'], 'abandon')
+                self.assertEqual(self.service().abandon()['status'], 'abandoned')
+                self.assertEqual(self.mutation_count('abandon'), deletes)
+                self.assertNotIn(101, self.api.deposits)
+                self.assertIn('abandoned_at', self.store.read()[0]['operations']['study-1'])
+
+    def two_record_bundle(self):
+        manifest = self.fixture.manifest
+        manifest['packages']['data'] = {'filename': 'data.zip', 'license_expression': 'MIT', 'build_profile': None,
+            'files': [{'origin': 'tracked', 'path': 'code/README.md', 'archive_path': 'README.md'}]}
+        manifest['records']['data'] = {'packages': ['data'], 'metadata_file': 'meta2.json', 'access': 'public'}
+        self.fixture.write('meta2.json', encode({**self.metadata, 'title': 'Second record'}))
+        self.fixture.commit()
+        self.fixture.run_pack('two')
+        self.bundle_hash = digest((self.root/'two'/'receipt.json').read_bytes())
+        self.bundle = read_bundle(self.root/'two', self.bundle_hash)
+
+    def kill_abandon_after_first_delete(self):
+        # The runner dies after 'data' is deleted, with the 'research' DELETE journaled.
+        delete, calls = self.api.delete, []
+        def killed(dep):
+            calls.append(dep)
+            if len(calls) == 2:
+                raise KeyboardInterrupt('runner killed')
+            return delete(dep)
+        self.api.delete = killed
+        with self.assertRaises(KeyboardInterrupt):
+            self.service().abandon()
+        self.api.delete = delete
+        return self.store.read()[0]['operations']['study-1']
+
+    def test_interrupted_abandon_blocks_publish_until_finished(self):
+        self.two_record_bundle()
+        self.service().run('stage')
+        operation = self.kill_abandon_after_first_delete()
+        self.assertIn('abandoning_at', operation)
+        self.assertNotIn('abandoned_at', operation)
+        self.assertEqual(operation['records']['data']['status'], 'abandoned')
+        self.assertEqual(operation['records']['research']['pending']['action'], 'abandon')
+        for phase in ('publish', 'stage', 'reconcile', 'receipt'):
+            with self.assertRaisesRegex(ValueError, 'abandon is in progress'):
+                self.service().run(phase)
+        with self.assertRaisesRegex(ValueError, 'abandon is in progress'):
+            self.service().recover('research', digest(encode(self.store.read()[0])), retry=True)
+        service = self.service()
+        service.init(abandoning=True)
+        with self.assertRaisesRegex(ValueError, 'rerun abandon'):
+            service.reconcile_record('research')
+        self.assertEqual(self.mutation_count('publish'), 0)
+        self.assertEqual(self.service().abandon()['status'], 'abandoned')
+        operation = self.store.read()[0]['operations']['study-1']
+        self.assertEqual({k: r['status'] for k, r in operation['records'].items()},
+                         {'data': 'abandoned', 'research': 'abandoned'})
+        self.assertEqual(self.api.deposits, {})
+        with self.assertRaisesRegex(ValueError, 'abandoned'):
+            self.service().run('publish')
+        self.assertEqual(self.mutation_count('publish'), 0)
+
+    def test_receipt_of_partly_abandoned_operation_validates(self):
+        self.two_record_bundle()
+        self.service().run('stage')
+        self.kill_abandon_after_first_delete()
+        service = self.service()
+        service.init(abandoning=True)
+        receipt = service.receipt()  # Validates against publication-receipt.schema.json.
+        self.assertEqual(receipt['status'], 'partial')
+        self.assertEqual(receipt['records']['data']['status'], 'abandoned')
+
+    def test_first_abandon_pass_refuses_invisible_draft(self):
+        self.service().run('stage')
+        hidden = self.api.deposits.pop(101)  # For example, a token for another account.
+        with self.assertRaises(PublicationIncomplete) as refused:
+            self.service().abandon()
+        self.assertRegex(refused.exception.errors['research'], 'HTTP 404.*before this tool sent a DELETE')
+        self.assertEqual(self.mutation_count('abandon'), 0)
+        operation = self.store.read()[0]['operations']['study-1']
+        self.assertEqual(operation['records']['research']['status'], 'staged')
+        self.assertNotIn('abandoning_at', operation)
+        bundle, expected = self.corrected_bundle()
+        with self.assertRaisesRegex(ValueError, 'abandon its unpublished draft'):
+            self.service('study-2', bundle, expected).run('stage')
+        self.api.deposits[101] = hidden
+        self.assertEqual(self.service().abandon()['status'], 'abandoned')
+        self.assertNotIn(101, self.api.deposits)
+
+    def test_cli_abandon_refusal_writes_incomplete_result(self):
+        self.service().run('stage')
+        self.api.deposits[101].update(submitted=True, state='done')
+        context = {'schema':'publication-context/v1','kind':'research','repository_id':42,
+                   'source_sha':self.bundle['receipt']['source_sha'],'control_sha':'a'*40,
+                   'producer_run_id':1,'producer_run_attempt':1,'producer_artifact_id':2,'artifact_sha256':'b'*64}
+        context_path = self.root/'context.json'
+        context_path.write_bytes(encode(context))
+        out = self.root/'publication.json'
+        args = ['publisher.py','--phase','abandon','--bundle',str(self.bundle_dir),'--expected-receipt-sha256',self.bundle_hash,
+                '--operation-id','study-1','--repository-id','42','--environment','sandbox','--context',str(context_path),
+                '--registry-file',str(self.root/'registry.json'),'--output',str(out)]
+        with patch.object(sys,'argv',args), patch.dict(os.environ,{'ZENODO_TOKEN':'synthetic-secret'}), patch('publisher.Zenodo',return_value=self.api), patch('builtins.print'):
+            with self.assertRaises(SystemExit) as exited:
+                main()
+        self.assertEqual(exited.exception.code, 2)
+        result = json.loads(out.read_bytes())
+        self.assertEqual((result['schema'], result['status']), ('publication-abandon/v1', 'incomplete'))
+        self.assertEqual(result['records']['research'], {'status': 'staged', 'deposition_id': 101})
 
     def test_package_tamper_prevents_api_calls(self):
         (self.bundle_dir/'research.zip').write_bytes(b'changed')

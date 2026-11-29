@@ -181,6 +181,20 @@ def desired_metadata(bundle, key, marker):
     return metadata
 
 
+# Zenodo stores some licenses under its own identifier: the sandbox returned
+# "mit-license" for "MIT" (2026-11 pilot). Compare lowercase SPDX identifiers.
+LICENSE_ALIASES = {'mit-license': 'mit'}
+
+
+def license_id(value):
+    if isinstance(value, dict):
+        value = value.get('id')
+    if not isinstance(value, str):
+        return value
+    value = value.strip().lower()
+    return LICENSE_ALIASES.get(value, value)
+
+
 def metadata_matches(actual, desired):
     if metadata_type(actual) != metadata_type(desired):
         return False
@@ -188,8 +202,8 @@ def metadata_matches(actual, desired):
         if key in ('upload_type', 'publication_type', 'image_type', 'resource_type'):
             continue
         observed = actual.get(key)
-        if key == 'license' and isinstance(observed, dict):
-            observed = observed.get('id')
+        if key == 'license':
+            observed, value = license_id(observed), license_id(value)
         if observed != value:
             return False
     return True
@@ -257,6 +271,9 @@ class Zenodo:
             raise ValueError('Invalid file ID')
         return self.http.request('DELETE', '/api/deposit/depositions/' + str(positive_id(deposition_id)) + '/files/' + file_id)
 
+    def delete(self, deposition_id):
+        return self.http.request('DELETE', '/api/deposit/depositions/' + str(positive_id(deposition_id)))
+
     def publish(self, deposition_id):
         return self.http.request('POST', '/api/deposit/depositions/' + str(positive_id(deposition_id)) + '/actions/publish')
 
@@ -298,12 +315,17 @@ class Publisher:
             marker = f'tdk-release:{registry.data["repository_id"]}:{operation_id}:{key}:{expected_digest}'
             self.desired[key] = desired_metadata(bundle, key, marker)
 
-    def init(self):
+    def init(self, abandoning=False):
         operations = self.registry.data['operations']
         if self.operation_id in operations:
             self.op = operations[self.operation_id]
             if self.op['bundle_receipt_sha256'] != self.expected or self.op['source_sha'] != self.bundle['receipt']['source_sha']:
                 raise ValueError('Operation already bound to different reviewed bytes')
+            if self.op.get('abandoned_at') and not abandoning:
+                raise ValueError('Operation was abandoned; stage the corrected candidate under a new operation ID')
+            if self.op.get('abandoning_at') and not abandoning:
+                # Deletes may already have run. Only a finished abandon settles the operation.
+                raise ValueError('Operation abandon is in progress; rerun abandon to finish it')
             if self.context and self.op.get('context'):
                 if any(self.context.get(k) != self.op['context'].get(k) for k in ('repository_id', 'source_sha', 'producer_run_id', 'producer_run_attempt', 'producer_artifact_id', 'artifact_sha256')):
                     raise ValueError('Producer context changed; resume the same verified candidate')
@@ -311,13 +333,15 @@ class Publisher:
                     self.op['context_history'].append(self.context)
                     self.registry.save()
             return
+        if abandoning:
+            raise ValueError('Unknown operation; nothing to abandon')
         # A new run ID is not a new publication intent for the same receipt.
-        if any(o['bundle_receipt_sha256'] == self.expected for o in operations.values()):
+        if any(o['bundle_receipt_sha256'] == self.expected and not o.get('abandoned_at') for o in operations.values()):
             raise ValueError('Receipt already registered; resume its existing operation ID')
         keys = set(self.desired)
         for other in operations.values():
-            if any(k in keys and r['status'] != 'published' for k, r in other['records'].items()):
-                raise ValueError('Another operation already owns this record')
+            if any(k in keys and r['status'] not in ('published', 'abandoned') for k, r in other['records'].items()):
+                raise ValueError('Another operation already owns this record; abandon its unpublished draft first')
         self.op = {'bundle_receipt_sha256': self.expected, 'source_sha': self.bundle['receipt']['source_sha'],
                    'context': self.context, 'records': {k: {'status': 'planned', 'deposition_id': None,
                    'previous_id': self.registry.data['latest'].get(k), 'pending': None} for k in keys}}
@@ -349,6 +373,8 @@ class Publisher:
     def reconcile_record(self, key):
         state = self.op['records'][key]
         pending = state.get('pending')
+        if pending and pending['action'] == 'abandon':
+            raise ValueError('Draft deletion is pending; rerun abandon to finish it')
         if pending and pending['action'] == 'delete_inherited':
             self.reconcile_inherited(key)
             return self.api.get(state['deposition_id'])
@@ -544,6 +570,72 @@ class Publisher:
             self.registry.save()
             return self.receipt()
 
+    def read_draft(self, key, state):
+        try:
+            return self.api.get(state['deposition_id'])
+        except RemoteError as exc:
+            if exc.status not in (404, 410):
+                raise
+            if (state.get('pending') or {}).get('action') == 'abandon':
+                return None  # This tool read the draft and sent the DELETE; it is gone.
+            # The draft may only be invisible to this token. Keep ownership.
+            raise ValueError(f'Zenodo returned HTTP {exc.status} for deposition {state["deposition_id"]} '
+                             'before this tool sent a DELETE. Either ZENODO_TOKEN belongs to another account, or '
+                             'the draft was deleted in Zenodo\'s web interface; the second case needs operator '
+                             'registry repair (scripts/release/README.md). Ownership is kept') from exc
+
+    def abandon_result(self, status):
+        return {'schema': 'publication-abandon/v1', 'status': status,
+                'repository_id': self.registry.data['repository_id'], 'operation_id': self.operation_id,
+                'records': {key: {'status': state['status'], 'deposition_id': state['deposition_id']}
+                            for key, state in sorted(self.op['records'].items())}}
+
+    def abandon(self):
+        """Delete this operation's unsubmitted drafts so a corrected candidate can be staged."""
+        with self.registry.session():
+            self.init(abandoning=True)
+            records = self.op['records']
+            key = 'operation'
+            try:
+                if any(state['status'] == 'published' for state in records.values()):
+                    raise ValueError('Operation has a published record; release a new version instead')
+                drafts = {}
+                # Read every draft back before deleting any, so one submitted record
+                # stops the whole abandon instead of leaving it half done.
+                for key, state in sorted(records.items()):
+                    action = (state.get('pending') or {}).get('action')
+                    if state['status'] == 'abandoned':
+                        continue
+                    if action == 'publish':
+                        raise ValueError('Publication may have been accepted; reconcile before abandoning')
+                    if not state['deposition_id']:
+                        if action in ('create', 'newversion'):
+                            raise ValueError('Draft creation unresolved; reconcile or recover before abandoning')
+                        drafts[key] = None
+                        continue
+                    remote = self.read_draft(key, state)
+                    if remote is not None and (remote.get('submitted') is not False or remote.get('state') == 'done'):
+                        raise ValueError('Deposition is submitted or published and cannot be abandoned; if it was published in '
+                                         'Zenodo\'s web interface during an abandon, the journal needs operator registry repair')
+                    drafts[key] = remote
+                key = 'operation'
+                # Journal the intent before the first DELETE: from here on only
+                # abandon may run, so no other phase can publish a rejected draft.
+                self.op.setdefault('abandoning_at', now())
+                self.registry.save()
+                for key, remote in drafts.items():
+                    state = records[key]
+                    if remote is not None:
+                        self.mutation(state, 'abandon', lambda: self.api.delete(state['deposition_id']))
+                    state.update(status='abandoned', pending=None)
+                    self.registry.save()
+            except (ValueError, RemoteError, KeyError, TypeError) as exc:
+                message = str(exc) if isinstance(exc, (ValueError, RemoteError)) else 'Unexpected API response; check Zenodo before rerunning abandon'
+                raise PublicationIncomplete(self.abandon_result('incomplete'), {key: message}) from exc
+            self.op.setdefault('abandoned_at', now())
+            self.registry.save()
+            return self.abandon_result('abandoned')
+
     def publish_record(self, key):
         state = self.op['records'][key]
         if state['status'] == 'planned':
@@ -633,7 +725,7 @@ def validate_context(context, bundle, repository_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--phase', choices=['stage', 'reconcile', 'publish', 'receipt', 'recover', 'unlock'], required=True)
+    parser.add_argument('--phase', choices=['stage', 'reconcile', 'publish', 'receipt', 'abandon', 'recover', 'unlock'], required=True)
     parser.add_argument('--bundle', type=Path, required=True)
     parser.add_argument('--expected-receipt-sha256', required=True)
     parser.add_argument('--operation-id', required=True)
@@ -676,6 +768,11 @@ def main():
         if args.phase == 'unlock':
             registry.unlock(hash_value(args.expected_registry_sha256))
             args.output.write_bytes(encode({'schema':'publication-unlock/v1', 'status':'unlocked', 'repository_id':repository_id}))
+            return
+        if args.phase == 'abandon':
+            result = service.abandon()
+            args.output.write_bytes(encode(result))
+            print(encode({'status': 'abandoned', 'operation_id': args.operation_id}).decode(), end='')
             return
         if args.phase == 'recover':
             if not args.recover_record:

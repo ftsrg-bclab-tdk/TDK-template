@@ -76,7 +76,7 @@ def published_badges(path, expected_digest, repo_id):
         if not isinstance(record, dict):
             raise ValueError(f'invalid publication record {key}')
         if record.get('status') != 'published':
-            if record.get('status') not in ('planned', 'draft', 'staged', 'publishing', 'outcome_unknown'):
+            if record.get('status') not in ('planned', 'draft', 'staged', 'publishing', 'outcome_unknown', 'abandoned'):
                 raise ValueError(f'invalid publication status for {key}')
             if any(field in record for field in ('version_doi', 'concept_doi', 'record_url', 'verified_at')):
                 raise ValueError(f'unpublished record {key} carries published identifiers')

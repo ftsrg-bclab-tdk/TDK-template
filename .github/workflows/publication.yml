@@ -34,7 +34,7 @@ on:
         description: Explicit publication operation
         required: true
         type: choice
-        options: [stage, reconcile, publish, receipt]
+        options: [stage, reconcile, publish, receipt, abandon]
         default: stage
       environment:
         description: Zenodo service

@@ -45,7 +45,7 @@
         },
         {
           "origin": "tracked",
-          "path": "benchmark/LICENSE",
+          "path": "LICENSES/MIT.txt",
           "archive_path": "LICENSE"
         }
       ]
