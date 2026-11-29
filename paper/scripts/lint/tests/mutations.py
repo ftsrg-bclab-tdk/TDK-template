@@ -602,6 +602,8 @@ MUTATIONS = [
     ("the line pitch is the most common pitch, not the median", "pdf-spacing", pdf_with("tiny.pdf", pitched([14, 14, 20, 26, 14, 20, 26, 14, 14, 20, 26, 14, 20, 26, 14, 20, 26, 14, 20, 26, 20])), "pitch=14.0pt", {"args": "--doc tiny --phase submit", "exit": 0}),
     # a page number low on the page is not text in the margin, in roman numerals too (the abstracts' i, ii)
     ("a roman page number is not text in the bottom margin", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 12) + [(10, "ii")]), "!on page 1;", {"args": "--doc tiny --phase submit"}),
+    # a page number above the page's last tenth (an off-template page geometry) is not the text's edge either: text ending 42 mm up fails even with a number at 32 mm
+    ("a page number well above the page edge does not hide a wide bottom margin", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 47) + [(92, "27")]), "bottom margin is at least 4", {"args": "--doc tiny --phase submit", "exit": 1}),
     # a listing's last run starts past the text column: text at submit, where no margin note is left, and taken for a note in a draft
     ("a listing run past the column is text at submit", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 12) + [(400, "values and th", 12, 470, 2)]), "right margin is 10.9", {"args": "--doc tiny --phase submit"}),
     ("a run past the column is a margin note in a draft", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 12) + [(400, "values and th", 12, 470, 2)]), "!right margin is 10.9", {"args": "--doc tiny --phase polish"}),
