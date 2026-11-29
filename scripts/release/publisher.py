@@ -574,9 +574,14 @@ class Publisher:
         try:
             return self.api.get(state['deposition_id'])
         except RemoteError as exc:
-            if exc.status in (404, 410):
-                return None  # Already deleted, by an earlier abandon or in Zenodo's web UI.
-            raise
+            if exc.status not in (404, 410):
+                raise
+            if (state.get('pending') or {}).get('action') == 'abandon':
+                return None  # This tool read the draft and sent the DELETE; it is gone.
+            # The draft may only be invisible to this token. Keep ownership.
+            raise ValueError(f'Zenodo returned HTTP {exc.status} for deposition {state["deposition_id"]} '
+                             'before this tool sent a DELETE; check that ZENODO_TOKEN belongs to the account '
+                             'that owns the draft. Ownership is kept') from exc
 
     def abandon_result(self, status):
         return {'schema': 'publication-abandon/v1', 'status': status,

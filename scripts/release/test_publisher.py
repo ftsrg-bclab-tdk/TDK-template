@@ -569,6 +569,23 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(receipt['status'], 'partial')
         self.assertEqual(receipt['records']['data']['status'], 'abandoned')
 
+    def test_first_abandon_pass_refuses_invisible_draft(self):
+        self.service().run('stage')
+        hidden = self.api.deposits.pop(101)  # For example, a token for another account.
+        with self.assertRaises(PublicationIncomplete) as refused:
+            self.service().abandon()
+        self.assertRegex(refused.exception.errors['research'], 'HTTP 404.*before this tool sent a DELETE')
+        self.assertEqual(self.mutation_count('abandon'), 0)
+        operation = self.store.read()[0]['operations']['study-1']
+        self.assertEqual(operation['records']['research']['status'], 'staged')
+        self.assertNotIn('abandoning_at', operation)
+        bundle, expected = self.corrected_bundle()
+        with self.assertRaisesRegex(ValueError, 'abandon its unpublished draft'):
+            self.service('study-2', bundle, expected).run('stage')
+        self.api.deposits[101] = hidden
+        self.assertEqual(self.service().abandon()['status'], 'abandoned')
+        self.assertNotIn(101, self.api.deposits)
+
     def test_cli_abandon_refusal_writes_incomplete_result(self):
         self.service().run('stage')
         self.api.deposits[101].update(submitted=True, state='done')
