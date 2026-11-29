@@ -69,7 +69,7 @@ def retain(http, uploads, repository, repository_id, source_sha, receipt_digest,
     if value.get("draft"):
         http.request("PATCH",prefix+"/releases/"+str(value["id"]),value={"draft":False,"make_latest":"false"})
         value=http.request("GET",prefix+"/releases/"+str(value["id"]))
-    require(value.get("immutable") is True and value.get("draft") is False,"Candidate release is not immutable; owner must enable immutable releases and reconcile this candidate before retry")
+    require(value.get("immutable") is True and value.get("draft") is False,"Candidate release is not immutable, because release immutability was off when it was published, and enabling it later does not change an existing release. Owner: enable Settings > Releases > Enable release immutability, delete the "+str(value.get("tag_name"))+" release and tag, then rerun stage")
     return {"repository_id":repository_id,"release_id":value["id"],"tag":value["tag_name"],
             "asset_id":asset(value,"candidate.zip")["id"],"artifact_sha256":transport["artifact_sha256"]}
 
