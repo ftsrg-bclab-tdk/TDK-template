@@ -323,6 +323,9 @@ class Publisher:
                 raise ValueError('Operation already bound to different reviewed bytes')
             if self.op.get('abandoned_at') and not abandoning:
                 raise ValueError('Operation was abandoned; stage the corrected candidate under a new operation ID')
+            if self.op.get('abandoning_at') and not abandoning:
+                # Deletes may already have run. Only a finished abandon settles the operation.
+                raise ValueError('Operation abandon is in progress; rerun abandon to finish it')
             if self.context and self.op.get('context'):
                 if any(self.context.get(k) != self.op['context'].get(k) for k in ('repository_id', 'source_sha', 'producer_run_id', 'producer_run_attempt', 'producer_artifact_id', 'artifact_sha256')):
                     raise ValueError('Producer context changed; resume the same verified candidate')
@@ -370,6 +373,8 @@ class Publisher:
     def reconcile_record(self, key):
         state = self.op['records'][key]
         pending = state.get('pending')
+        if pending and pending['action'] == 'abandon':
+            raise ValueError('Draft deletion is pending; rerun abandon to finish it')
         if pending and pending['action'] == 'delete_inherited':
             self.reconcile_inherited(key)
             return self.api.get(state['deposition_id'])
@@ -606,6 +611,11 @@ class Publisher:
                     if remote is not None and (remote.get('submitted') is not False or remote.get('state') == 'done'):
                         raise ValueError('Deposition is submitted or published and cannot be abandoned')
                     drafts[key] = remote
+                key = 'operation'
+                # Journal the intent before the first DELETE: from here on only
+                # abandon may run, so no other phase can publish a rejected draft.
+                self.op.setdefault('abandoning_at', now())
+                self.registry.save()
                 for key, remote in drafts.items():
                     state = records[key]
                     if remote is not None:

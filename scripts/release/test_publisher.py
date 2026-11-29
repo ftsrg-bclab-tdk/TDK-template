@@ -507,6 +507,68 @@ class PublisherTests(unittest.TestCase):
                 self.assertNotIn(101, self.api.deposits)
                 self.assertIn('abandoned_at', self.store.read()[0]['operations']['study-1'])
 
+    def two_record_bundle(self):
+        manifest = self.fixture.manifest
+        manifest['packages']['data'] = {'filename': 'data.zip', 'license_expression': 'MIT', 'build_profile': None,
+            'files': [{'origin': 'tracked', 'path': 'code/README.md', 'archive_path': 'README.md'}]}
+        manifest['records']['data'] = {'packages': ['data'], 'metadata_file': 'meta2.json', 'access': 'public'}
+        self.fixture.write('meta2.json', encode({**self.metadata, 'title': 'Second record'}))
+        self.fixture.commit()
+        self.fixture.run_pack('two')
+        self.bundle_hash = digest((self.root/'two'/'receipt.json').read_bytes())
+        self.bundle = read_bundle(self.root/'two', self.bundle_hash)
+
+    def kill_abandon_after_first_delete(self):
+        # The runner dies after 'data' is deleted, with the 'research' DELETE journaled.
+        delete, calls = self.api.delete, []
+        def killed(dep):
+            calls.append(dep)
+            if len(calls) == 2:
+                raise KeyboardInterrupt('runner killed')
+            return delete(dep)
+        self.api.delete = killed
+        with self.assertRaises(KeyboardInterrupt):
+            self.service().abandon()
+        self.api.delete = delete
+        return self.store.read()[0]['operations']['study-1']
+
+    def test_interrupted_abandon_blocks_publish_until_finished(self):
+        self.two_record_bundle()
+        self.service().run('stage')
+        operation = self.kill_abandon_after_first_delete()
+        self.assertIn('abandoning_at', operation)
+        self.assertNotIn('abandoned_at', operation)
+        self.assertEqual(operation['records']['data']['status'], 'abandoned')
+        self.assertEqual(operation['records']['research']['pending']['action'], 'abandon')
+        for phase in ('publish', 'stage', 'reconcile', 'receipt'):
+            with self.assertRaisesRegex(ValueError, 'abandon is in progress'):
+                self.service().run(phase)
+        with self.assertRaisesRegex(ValueError, 'abandon is in progress'):
+            self.service().recover('research', digest(encode(self.store.read()[0])), retry=True)
+        service = self.service()
+        service.init(abandoning=True)
+        with self.assertRaisesRegex(ValueError, 'rerun abandon'):
+            service.reconcile_record('research')
+        self.assertEqual(self.mutation_count('publish'), 0)
+        self.assertEqual(self.service().abandon()['status'], 'abandoned')
+        operation = self.store.read()[0]['operations']['study-1']
+        self.assertEqual({k: r['status'] for k, r in operation['records'].items()},
+                         {'data': 'abandoned', 'research': 'abandoned'})
+        self.assertEqual(self.api.deposits, {})
+        with self.assertRaisesRegex(ValueError, 'abandoned'):
+            self.service().run('publish')
+        self.assertEqual(self.mutation_count('publish'), 0)
+
+    def test_receipt_of_partly_abandoned_operation_validates(self):
+        self.two_record_bundle()
+        self.service().run('stage')
+        self.kill_abandon_after_first_delete()
+        service = self.service()
+        service.init(abandoning=True)
+        receipt = service.receipt()  # Validates against publication-receipt.schema.json.
+        self.assertEqual(receipt['status'], 'partial')
+        self.assertEqual(receipt['records']['data']['status'], 'abandoned')
+
     def test_cli_abandon_refusal_writes_incomplete_result(self):
         self.service().run('stage')
         self.api.deposits[101].update(submitted=True, state='done')
