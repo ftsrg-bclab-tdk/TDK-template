@@ -120,7 +120,7 @@ return {
     add = "add a section \\section{Robustness}\\label{sec:robustness} to the evaluation" },
 
   { id = "validity", role = "evaluation", kind = "text", title = "Threats to validity", criterion = "D/2", example = "guide:chapters:validity", key = "validity", label = "sec:validity",
-    headings = { "validity" }, words = 100,
+    headings = { "validity", "limitations" }, words = 100,
     why = "what could make the results wrong or not generalise, and what was done about each",
     add = "add a section \\section{Threats to validity}\\label{sec:validity} to the evaluation" },
 
