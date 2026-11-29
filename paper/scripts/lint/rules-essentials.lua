@@ -114,6 +114,20 @@ local function labels_in_span(f, a, b)
 end
 
 -- text rows ------------------------------------------------------------------------------
+-- whether the heading at line n carries another text row's canonical label, on its line or the
+-- two after it, as find_text reads a label
+local function others_label(row, ls, n)
+  for m = n, math.min(#ls, n + 2) do
+    if m > n and heading(ls[m]) then return false end
+    for key in ls[m]:gmatch("\\label{([^}]*)}") do
+      local pre, suf = key:match("^(%a+):(.+)$")
+      if suf and suf ~= row.key and (pre == "par" or pre == "sec" or pre == "subsec") then
+        for _, other in ipairs(ROWS) do if other.kind == "text" and other.key == suf then return true end end
+      end
+    end
+  end
+  return false
+end
 local function find_text(row)
   local files = C.role_files(row.role)
   for _, f in ipairs(files) do
@@ -131,10 +145,14 @@ local function find_text(row)
       end
     end
   end
+  -- a heading labelled as another row's is that row's: when the evaluation and the conclusion
+  -- share a file, the conclusion's "Limitations and future work" (sec:future) is no threats to
+  -- validity, and the safe fix must not label it sec:validity
   for _, f in ipairs(files) do
-    for n, l in ipairs(lines(f)) do
+    local ls = lines(f)
+    for n, l in ipairs(ls) do
       local cmd, title = heading(l)
-      if cmd and cmd ~= "chapter" then
+      if cmd and cmd ~= "chapter" and not others_label(row, ls, n) then
         local t = title:lower()
         for _, h in ipairs(row.headings or {}) do
           if t:find(h, 1, true) then return { file = f, line = n, cmd = cmd, via = "heading" } end

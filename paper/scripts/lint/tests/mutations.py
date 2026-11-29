@@ -85,6 +85,13 @@ def second_evaluation(d):
     sub("draft.tex", "\\include{content/05-evaluation}\n", "\\include{content/05-evaluation}\n\\include{content/05-more}\n")(d)
 
 
+def shared_conclusion(d):
+    """The conclusion moves into the evaluation's file, which has no threats to validity heading."""
+    sub("content/05-evaluation.tex", "\\section{Threats to validity}\\label{sec:validity}", "")(d)
+    append("content/05-evaluation.tex", (d / "content/07-conclusion.tex").read_text())(d)
+    sub("draft.tex", "\\include{content/07-conclusion}\n", "")(d)
+
+
 def track(rel):
     """A git checkout that tracks a build output."""
     def f(d):
@@ -319,6 +326,8 @@ MUTATIONS = [
     ("a section found by its heading", "essentials", sub("content/05-evaluation.tex", "\\section{Threats to validity}\\label{sec:validity}", "\\section{Threats to validity}"), "add \\label{sec:validity}"),
     # an evaluation that ends in "Discussion and limitations" holds its threats to validity there; the conclusion's limitations list is another role's
     ("threats to validity found under a limitations heading", "essentials", sub("content/05-evaluation.tex", "\\section{Threats to validity}\\label{sec:validity}", "\\section{Discussion and limitations}"), "Threats to validity found by its heading"),
+    # an evaluation and a conclusion in one file: the conclusion's "Limitations and future work" carries sec:future, so it is that row's, and the safe fix leaves it alone
+    ("the conclusion's limitations in a shared file are not the threats to validity", "essentials", shared_conclusion, "add a section \\section{Threats to validity}\\label{sec:validity} to the evaluation"),
     # a topic with no adversary states its fault or hazard classes, and the threats row reads them as its prose; "Default" is no fault
     ("fault classes stand in for the threats", "essentials", sub("content/03-approach.tex", "\\begin{threats}\n  \\item\\label{thr:example} \\textbf{TODO Malicious participant.} A participant who \\dots\n\\end{threats}", "\\paragraph{Fault model.}\nA replica may crash and restart, and a link may drop or reorder messages."), 'written as prose under "Fault model."'),
     ("hazard classes stand in for the threats", "essentials", sub("content/03-approach.tex", "\\begin{threats}\n  \\item\\label{thr:example} \\textbf{TODO Malicious participant.} A participant who \\dots\n\\end{threats}", "\\paragraph{Hazards.}\nA sensor may report a stale reading, and the actuator may stick open."), 'written as prose under "Hazards."'),
