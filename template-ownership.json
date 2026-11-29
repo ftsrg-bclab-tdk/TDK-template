@@ -27,6 +27,7 @@
     ".github/workflows/references.yml",
     ".github/workflows/release-prepare.yml",
     ".github/workflows/runner-kit.yml",
+    ".gitleaks.toml",
     "AGENTS.md",
     "code/scripts/hygiene.py",
     "code/scripts/publishing-checklist.md",
