@@ -45,6 +45,24 @@ outside Git.
    workspace. Student and advisor jointly verify compilation, both directions
    of native GitHub/Overleaf synchronization, and the project checks.
 
+Two organization settings must be on before `scripts/setup.py advisor
+--provision-pilot` can create a repository. Its preflight checks both, names each
+one that is off and changes nothing:
+
+- TDK-template must be a template repository: TDK-template → Settings → General →
+  Template repository.
+- The organization must require 2FA: organization Settings → Authentication
+  security → Require two-factor authentication. Set this in the web UI. GitHub
+  accepts the REST call for it and ignores it.
+
+ftsrg-bclab-tdk restricts OAuth app access, so Overleaf's "Import from GitHub" list
+omits the organization's repositories until Overleaf has access. Open
+<https://github.com/settings/applications> → Authorized OAuth Apps → Overleaf →
+Organization access, then press Grant next to ftsrg-bclab-tdk as an organization
+owner, or Request as a member. Importing the monorepo takes several minutes for its
+roughly 400 files. Choose the root `paper-draft.tex` as the main document;
+`paper/draft.tex` is the source it imports.
+
 These are the responsibilities of onboarding, not a claim that account setup or
 live integration is already complete. Native sync includes the whole repository.
 Edit paper files in Overleaf and other components in their usual tools. This
