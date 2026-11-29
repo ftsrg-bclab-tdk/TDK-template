@@ -112,6 +112,18 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("docker.io", plan["commands"][-1])
         self.assertFalse(any("upgrade" in cmd for cmd in plan["commands"]))
 
+    def test_install_plan_follows_id_like_to_base_adapter(self):
+        distro, like = platforms.os_release('NAME="Omarchy"\nID=omarchy\nID_LIKE=arch\n')
+        self.assertEqual((distro, like), ("omarchy", ["arch"]))
+        plan = platforms.plan({"system": "Linux", "distro": distro, "like": like, "wsl": False}, "engine", lambda _: None)
+        self.assertEqual(plan["commands"][0][:3], ["sudo", "pacman", "-S"])
+        self.assertFalse(any("No tested package adapter" in step for step in plan["manual"]))
+        mint = platforms.os_release('ID=linuxmint\nID_LIKE="ubuntu debian"\n')
+        plan = platforms.plan({"system": "Linux", "distro": mint[0], "like": mint[1], "wsl": False}, "engine", lambda _: None)
+        self.assertEqual(plan["commands"][0], ["sudo", "apt-get", "update"])
+        plan = platforms.plan({"system": "Linux", "distro": "gentoo", "like": [], "wsl": False}, "engine", lambda _: None)
+        self.assertTrue(any("No tested package adapter" in step for step in plan["manual"]))
+
     def test_install_failure_stops_before_later_commands(self):
         plan = {"commands": [["one"], ["two"]], "manual": []}
         calls = []
