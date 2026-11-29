@@ -581,6 +581,9 @@ MUTATIONS = [
     ("a todo printed in the draft is a notice", "pdf-parts", pdf_with("draft.pdf", [(700, "TODO: the proving time")]), "the draft shows them", {"args": "--doc draft --phase submit"}),
     # a Type 3 font, as a figure export brings, prints in the cases seen: a warning that names the export setting, not a failure
     ("a Type 3 font is a warning", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (650, "aaa", 12, 72, 3)], ("Helvetica", "Courier", "Type3")), " warn 1 Type 3 font", {"args": "--doc tiny --phase submit"}),
+    # pdf_with's page declares Helvetica and Courier, neither embedded, and draws only the first: a figure export declares fonts it never draws
+    ("a font that draws text and is not embedded fails", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "FAIL font not embedded: Helvetica", {"args": "--doc tiny --phase submit"}),
+    ("a font declared but never drawn is not a finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "!font not embedded: Courier", {"args": "--doc tiny --phase submit"}),
     ("pdf-parts without a PDF is skipped", "pdf-parts", lambda d: None, "skipped", {"args": "--doc nosuchdoc --phase submit", "fresh": True}),
     # a math script is set small by design and touches its base; a figure label stands alone
     ("a math subscript is not small text", "pdf-smalltext", pdf_with("tiny.pdf", [(700, "w", 10, 72), (698, "t+1", 6, 80)]), "!below 10 pt", {"args": "--doc tiny --phase submit", "exit": 0}),
