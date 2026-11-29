@@ -389,9 +389,14 @@ local function first_of(list, n)
 end
 
 -- a heading of the paper that names the row, outside the tagged list's own place: a student who
--- wrote the items as prose under their own heading left the skeleton's list behind
+-- wrote the items as prose under their own heading left the skeleton's list behind. The row's
+-- headings name it, or else the first word of its title; each matches at the start of a word
 local function heading_naming(row, skip_file, skip_line, prose)
-  local word = row.title:lower():match("%a+")
+  local words = row.headings or { row.title:lower():match("%a+") }
+  local function names(t)
+    t = t:lower()
+    for _, w in ipairs(words) do if t:find("%f[%a]" .. w) then return true end end
+  end
   -- prose that stands in for the list counts only in the row's own chapter: a background section
   -- on a tool's limitations is not the paper's limitations
   for _, f in ipairs(prose and C.role_files(row.role) or C.MAIN) do
@@ -400,7 +405,7 @@ local function heading_naming(row, skip_file, skip_line, prose)
       local t = l:match("\\%a*section%*?%s*{([^}]*)}") or l:match("\\paragraph%*?%s*{([^}]*)}")
       -- the skeleton's own headings are where the list belongs, not a sign of another one
       local own_heading = not C.skeleton_lines()[C.prose_key(raw)]
-      if t and t:lower():find(word, 1, true) and not (f == skip_file and math.abs(n - skip_line) <= 3) then
+      if t and names(t) and not (f == skip_file and math.abs(n - skip_line) <= 3) then
         if prose then
           -- any heading, the skeleton's too, with the student's own words under it before the next one
           local ls = C.lines(f)
