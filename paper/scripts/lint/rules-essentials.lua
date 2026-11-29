@@ -408,12 +408,12 @@ end
 
 -- a heading of the paper that names the row, outside the tagged list's own place: a student who
 -- wrote the items as prose under their own heading left the skeleton's list behind. The row's
--- headings name it, or else the first word of its title; each matches at the start of a word
+-- headings name it, or else the first word of its title; each matches as whole words
 local function heading_naming(row, skip_file, skip_line, prose)
   local words = row.headings or { row.title:lower():match("%a+") }
   local function names(t)
     t = t:lower()
-    for _, w in ipairs(words) do if t:find("%f[%a]" .. w) then return true end end
+    for _, w in ipairs(words) do if t:find("%f[%a]" .. w .. "%f[^%a]") then return true end end
   end
   -- prose that stands in for the list counts only in the row's own chapter: a background section
   -- on a tool's limitations is not the paper's limitations

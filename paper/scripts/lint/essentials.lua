@@ -13,8 +13,8 @@
 --   label            the canonical label the template carries (text and float rows)
 --   prefix           tags rows: the label prefix of the list's items
 --   headings         text rows: words of a heading that also find the row when it has no label;
---                    tags rows: words of a heading whose prose stands in for the list, by default
---                    the first word of the title
+--                    tags rows: whole words of a heading whose prose stands in for the list, by
+--                    default the first word of the title
 --   words            text and front rows: own words that make the row written
 --   used             when the row is used where the argument needs it; empty when written is enough
 --   add              the next step when the row is missing
@@ -74,8 +74,9 @@ return {
     add = "add an architecture figure, \\label{fig:architecture}, to the approach" },
 
   { id = "threats", role = "approach", kind = "tags", title = "Threats", criterion = "D/2", example = "guide:chapters:adversary", prefix = "thr",
-    -- a topic with no adversary states its fault or hazard classes instead, and they count
-    headings = { "threats", "fault", "hazard" },
+    -- a topic with no adversary states its fault or hazard classes instead, and they count; a
+    -- design heading such as "Fault-tolerant replication" or "Byzantine fault tolerance" does not
+    headings = { "threats", "faults", "fault model", "fault models", "failure model", "failure models", "hazard", "hazards" },
     why = "who the adversary is and what it can do; a reviewer of a security topic looks for it first",
     used = "each threat is referenced in the approach, where a guarantee or an assumption meets it",
     add = "add a threats list (\\begin{threats}, items labelled thr:)" },
