@@ -114,6 +114,20 @@ local function labels_in_span(f, a, b)
 end
 
 -- text rows ------------------------------------------------------------------------------
+-- whether the heading at line n carries another text row's canonical label, on its line or the
+-- two after it, as find_text reads a label
+local function others_label(row, ls, n)
+  for m = n, math.min(#ls, n + 2) do
+    if m > n and heading(ls[m]) then return false end
+    for key in ls[m]:gmatch("\\label{([^}]*)}") do
+      local pre, suf = key:match("^(%a+):(.+)$")
+      if suf and suf ~= row.key and (pre == "par" or pre == "sec" or pre == "subsec") then
+        for _, other in ipairs(ROWS) do if other.kind == "text" and other.key == suf then return true end end
+      end
+    end
+  end
+  return false
+end
 local function find_text(row)
   local files = C.role_files(row.role)
   for _, f in ipairs(files) do
@@ -131,10 +145,14 @@ local function find_text(row)
       end
     end
   end
+  -- a heading labelled as another row's is that row's: when the evaluation and the conclusion
+  -- share a file, the conclusion's "Limitations and future work" (sec:future) is no threats to
+  -- validity, and the safe fix must not label it sec:validity
   for _, f in ipairs(files) do
-    for n, l in ipairs(lines(f)) do
+    local ls = lines(f)
+    for n, l in ipairs(ls) do
       local cmd, title = heading(l)
-      if cmd and cmd ~= "chapter" then
+      if cmd and cmd ~= "chapter" and not others_label(row, ls, n) then
         local t = title:lower()
         for _, h in ipairs(row.headings or {}) do
           if t:find(h, 1, true) then return { file = f, line = n, cmd = cmd, via = "heading" } end
@@ -389,9 +407,14 @@ local function first_of(list, n)
 end
 
 -- a heading of the paper that names the row, outside the tagged list's own place: a student who
--- wrote the items as prose under their own heading left the skeleton's list behind
+-- wrote the items as prose under their own heading left the skeleton's list behind. The row's
+-- headings name it, or else the first word of its title; each matches as whole words
 local function heading_naming(row, skip_file, skip_line, prose)
-  local word = row.title:lower():match("%a+")
+  local words = row.headings or { row.title:lower():match("%a+") }
+  local function names(t)
+    t = t:lower()
+    for _, w in ipairs(words) do if t:find("%f[%a]" .. w .. "%f[^%a]") then return true end end
+  end
   -- prose that stands in for the list counts only in the row's own chapter: a background section
   -- on a tool's limitations is not the paper's limitations
   for _, f in ipairs(prose and C.role_files(row.role) or C.MAIN) do
@@ -400,7 +423,7 @@ local function heading_naming(row, skip_file, skip_line, prose)
       local t = l:match("\\%a*section%*?%s*{([^}]*)}") or l:match("\\paragraph%*?%s*{([^}]*)}")
       -- the skeleton's own headings are where the list belongs, not a sign of another one
       local own_heading = not C.skeleton_lines()[C.prose_key(raw)]
-      if t and t:lower():find(word, 1, true) and not (f == skip_file and math.abs(n - skip_line) <= 3) then
+      if t and names(t) and not (f == skip_file and math.abs(n - skip_line) <= 3) then
         if prose then
           -- any heading, the skeleton's too, with the student's own words under it before the next one
           local ls = C.lines(f)
