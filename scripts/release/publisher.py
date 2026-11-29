@@ -181,6 +181,20 @@ def desired_metadata(bundle, key, marker):
     return metadata
 
 
+# Zenodo stores some licenses under its own identifier: the sandbox returned
+# "mit-license" for "MIT" (2026-11 pilot). Compare lowercase SPDX identifiers.
+LICENSE_ALIASES = {'mit-license': 'mit'}
+
+
+def license_id(value):
+    if isinstance(value, dict):
+        value = value.get('id')
+    if not isinstance(value, str):
+        return value
+    value = value.strip().lower()
+    return LICENSE_ALIASES.get(value, value)
+
+
 def metadata_matches(actual, desired):
     if metadata_type(actual) != metadata_type(desired):
         return False
@@ -188,8 +202,8 @@ def metadata_matches(actual, desired):
         if key in ('upload_type', 'publication_type', 'image_type', 'resource_type'):
             continue
         observed = actual.get(key)
-        if key == 'license' and isinstance(observed, dict):
-            observed = observed.get('id')
+        if key == 'license':
+            observed, value = license_id(observed), license_id(value)
         if observed != value:
             return False
     return True

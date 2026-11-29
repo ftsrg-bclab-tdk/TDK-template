@@ -310,6 +310,17 @@ class PublisherTests(unittest.TestCase):
                 actual['resource_type'] = {'type': kind, 'subtype': 'other'}
                 self.assertFalse(metadata_matches(actual, desired))
 
+    def test_license_compares_spdx_and_zenodo_identifiers(self):
+        for stored in ('mit-license', 'MIT', {'id': 'mit'}, {'id': 'mit-license'}):
+            for reviewed in ('MIT', 'mit', 'mit-license'):
+                with self.subTest(stored=stored, reviewed=reviewed):
+                    self.assertTrue(metadata_matches({**self.metadata, 'license': stored},
+                                                     {**self.metadata, 'license': reviewed}))
+        self.assertTrue(metadata_matches({**self.metadata, 'license': {'id': 'cc-by-4.0'}},
+                                         {**self.metadata, 'license': 'CC-BY-4.0'}))
+        self.assertFalse(metadata_matches({**self.metadata, 'license': 'mit-license'},
+                                          {**self.metadata, 'license': 'Apache-2.0'}))
+
     def test_invalid_and_conflicting_type_representations_rejected(self):
         invalid = [{}, {'upload_type': 'unknown'}, {'upload_type': 'publication'},
                    {'upload_type': 'software', 'image_type': 'figure'},
