@@ -464,7 +464,7 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'abandon its unpublished draft'):
             self.service('study-2', bundle, expected).run('stage')
         result = self.service().abandon()
-        self.assertEqual(result['records'], {'research': 101})
+        self.assertEqual(result['records'], {'research': {'status': 'abandoned', 'deposition_id': 101}})
         self.assertNotIn(101, self.api.deposits)
         self.assertEqual(self.service().abandon()['status'], 'abandoned')
         self.assertEqual(self.mutation_count('abandon'), 1)
@@ -480,12 +480,15 @@ class PublisherTests(unittest.TestCase):
     def test_abandon_refuses_submitted_or_published_records(self):
         self.service().run('stage')
         self.api.deposits[101].update(submitted=True, state='done')
-        with self.assertRaisesRegex(ValueError, 'submitted or published'):
+        with self.assertRaises(PublicationIncomplete) as refused:
             self.service().abandon()
+        self.assertRegex(refused.exception.errors['research'], 'submitted or published')
+        self.assertEqual(refused.exception.receipt['status'], 'incomplete')
         self.assertEqual(self.store.read()[0]['operations']['study-1']['records']['research']['status'], 'staged')
         self.assertEqual(self.service().run('reconcile')['status'], 'published')
-        with self.assertRaisesRegex(ValueError, 'published record'):
+        with self.assertRaises(PublicationIncomplete) as refused:
             self.service().abandon()
+        self.assertRegex(refused.exception.errors['operation'], 'published record')
         self.assertEqual(self.mutation_count('abandon'), 0)
         self.assertIn(101, self.api.deposits)
 
@@ -495,7 +498,7 @@ class PublisherTests(unittest.TestCase):
                 self.setUp()
                 self.service().run('stage')
                 self.api.failure = failure
-                with self.assertRaises(RemoteError):
+                with self.assertRaises(PublicationIncomplete):
                     self.service().abandon()
                 record = self.store.read()[0]['operations']['study-1']['records']['research']
                 self.assertEqual(record['pending']['action'], 'abandon')
@@ -503,6 +506,26 @@ class PublisherTests(unittest.TestCase):
                 self.assertEqual(self.mutation_count('abandon'), deletes)
                 self.assertNotIn(101, self.api.deposits)
                 self.assertIn('abandoned_at', self.store.read()[0]['operations']['study-1'])
+
+    def test_cli_abandon_refusal_writes_incomplete_result(self):
+        self.service().run('stage')
+        self.api.deposits[101].update(submitted=True, state='done')
+        context = {'schema':'publication-context/v1','kind':'research','repository_id':42,
+                   'source_sha':self.bundle['receipt']['source_sha'],'control_sha':'a'*40,
+                   'producer_run_id':1,'producer_run_attempt':1,'producer_artifact_id':2,'artifact_sha256':'b'*64}
+        context_path = self.root/'context.json'
+        context_path.write_bytes(encode(context))
+        out = self.root/'publication.json'
+        args = ['publisher.py','--phase','abandon','--bundle',str(self.bundle_dir),'--expected-receipt-sha256',self.bundle_hash,
+                '--operation-id','study-1','--repository-id','42','--environment','sandbox','--context',str(context_path),
+                '--registry-file',str(self.root/'registry.json'),'--output',str(out)]
+        with patch.object(sys,'argv',args), patch.dict(os.environ,{'ZENODO_TOKEN':'synthetic-secret'}), patch('publisher.Zenodo',return_value=self.api), patch('builtins.print'):
+            with self.assertRaises(SystemExit) as exited:
+                main()
+        self.assertEqual(exited.exception.code, 2)
+        result = json.loads(out.read_bytes())
+        self.assertEqual((result['schema'], result['status']), ('publication-abandon/v1', 'incomplete'))
+        self.assertEqual(result['records']['research'], {'status': 'staged', 'deposition_id': 101})
 
     def test_package_tamper_prevents_api_calls(self):
         (self.bundle_dir/'research.zip').write_bytes(b'changed')

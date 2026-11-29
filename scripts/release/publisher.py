@@ -565,50 +565,59 @@ class Publisher:
             self.registry.save()
             return self.receipt()
 
-    def read_draft(self, deposition_id):
+    def read_draft(self, key, state):
         try:
-            return self.api.get(deposition_id)
+            return self.api.get(state['deposition_id'])
         except RemoteError as exc:
             if exc.status in (404, 410):
                 return None  # Already deleted, by an earlier abandon or in Zenodo's web UI.
             raise
+
+    def abandon_result(self, status):
+        return {'schema': 'publication-abandon/v1', 'status': status,
+                'repository_id': self.registry.data['repository_id'], 'operation_id': self.operation_id,
+                'records': {key: {'status': state['status'], 'deposition_id': state['deposition_id']}
+                            for key, state in sorted(self.op['records'].items())}}
 
     def abandon(self):
         """Delete this operation's unsubmitted drafts so a corrected candidate can be staged."""
         with self.registry.session():
             self.init(abandoning=True)
             records = self.op['records']
-            if any(state['status'] == 'published' for state in records.values()):
-                raise ValueError('Operation has a published record; release a new version instead')
-            drafts = {}
-            # Read every draft back before deleting any, so one submitted record
-            # stops the whole abandon instead of leaving it half done.
-            for key, state in sorted(records.items()):
-                action = (state.get('pending') or {}).get('action')
-                if state['status'] == 'abandoned':
-                    continue
-                if action == 'publish':
-                    raise ValueError(key + ': publication may have been accepted; reconcile before abandoning')
-                if not state['deposition_id']:
-                    if action in ('create', 'newversion'):
-                        raise ValueError(key + ': draft creation unresolved; reconcile or recover before abandoning')
-                    drafts[key] = None
-                    continue
-                remote = self.read_draft(state['deposition_id'])
-                if remote is not None and (remote.get('submitted') is not False or remote.get('state') == 'done'):
-                    raise ValueError(key + ': deposition is submitted or published and cannot be abandoned')
-                drafts[key] = remote
-            for key, remote in drafts.items():
-                state = records[key]
-                if remote is not None:
-                    self.mutation(state, 'abandon', lambda: self.api.delete(state['deposition_id']))
-                state.update(status='abandoned', pending=None)
-                self.registry.save()
+            key = 'operation'
+            try:
+                if any(state['status'] == 'published' for state in records.values()):
+                    raise ValueError('Operation has a published record; release a new version instead')
+                drafts = {}
+                # Read every draft back before deleting any, so one submitted record
+                # stops the whole abandon instead of leaving it half done.
+                for key, state in sorted(records.items()):
+                    action = (state.get('pending') or {}).get('action')
+                    if state['status'] == 'abandoned':
+                        continue
+                    if action == 'publish':
+                        raise ValueError('Publication may have been accepted; reconcile before abandoning')
+                    if not state['deposition_id']:
+                        if action in ('create', 'newversion'):
+                            raise ValueError('Draft creation unresolved; reconcile or recover before abandoning')
+                        drafts[key] = None
+                        continue
+                    remote = self.read_draft(key, state)
+                    if remote is not None and (remote.get('submitted') is not False or remote.get('state') == 'done'):
+                        raise ValueError('Deposition is submitted or published and cannot be abandoned')
+                    drafts[key] = remote
+                for key, remote in drafts.items():
+                    state = records[key]
+                    if remote is not None:
+                        self.mutation(state, 'abandon', lambda: self.api.delete(state['deposition_id']))
+                    state.update(status='abandoned', pending=None)
+                    self.registry.save()
+            except (ValueError, RemoteError, KeyError, TypeError) as exc:
+                message = str(exc) if isinstance(exc, (ValueError, RemoteError)) else 'Unexpected API response; check Zenodo before rerunning abandon'
+                raise PublicationIncomplete(self.abandon_result('incomplete'), {key: message}) from exc
             self.op.setdefault('abandoned_at', now())
             self.registry.save()
-            return {'schema': 'publication-abandon/v1', 'status': 'abandoned',
-                    'repository_id': self.registry.data['repository_id'], 'operation_id': self.operation_id,
-                    'records': {key: state['deposition_id'] for key, state in sorted(records.items())}}
+            return self.abandon_result('abandoned')
 
     def publish_record(self, key):
         state = self.op['records'][key]
