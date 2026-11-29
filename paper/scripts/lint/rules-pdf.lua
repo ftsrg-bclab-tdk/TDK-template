@@ -181,12 +181,17 @@ rule("pdf-margins", "pdf", "check", "polish", "margins on every text page are wi
       local l, r, tp, b = 1e9, 0, 1e9, 0
       -- the text column's right edge: a draft's todonotes margin notes (\todo[noinline]) sit just right of it, in the margin. The final build and the submit phase have
       -- none, so there everything past the edge is text: the last run of a listing or an equation that overflows starts there too
-      local edge = 0; for _, t in ipairs(page.texts) do if t.font == bf.id then edge = math.max(edge, t.left + t.w) end end
+      local edge, lowest = 0, 0
+      for _, t in ipairs(page.texts) do
+        if t.font == bf.id then edge = math.max(edge, t.left + t.w) end
+        lowest = math.max(lowest, t.top)
+      end
       for _, t in ipairs(page.texts) do
         local f = d.fonts[t.font]
         -- arabic or roman: the front matter (abstracts, contents) is numbered i, ii, ...; in the lower
-        -- fifth, as off-template geometries set the number well above the page edge (2021-peter: at 85%)
-        local pagenum = (t.text:match("^%s*%d+%s*$") or t.text:match("^%s*[ivxlcIVXLC]+%s*$")) and t.top > page.h * 0.8
+        -- fifth, as off-template geometries set the number well above the page edge (2021-peter: at 85%),
+        -- and the page's lowest run: a number in a table's last row is text, and so is its overflow
+        local pagenum = (t.text:match("^%s*%d+%s*$") or t.text:match("^%s*[ivxlcIVXLC]+%s*$")) and t.top > page.h * 0.8 and t.top >= lowest - 1
         local margin_note = not final and t.left > edge - 6 * MM
         if f and f.size >= 9 and not pagenum and not margin_note then
           l = math.min(l, t.left); r = math.max(r, t.left + t.w); tp = math.min(tp, t.top); b = math.max(b, t.top + t.h)
