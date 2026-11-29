@@ -320,8 +320,26 @@ rule("pdf-parts", "pdf", "check", "submit", "the parts we require are in the PDF
     if not found then fail(nil, nil, "missing from the PDF: " .. alt:gsub("|", " or ")) end
   end
   for _, f in ipairs(p.forbids) do if text:find(f, 1, true) then warn(nil, nil, f .. " is in the PDF; the TDK call says to leave the student declaration out") end end
-  -- Word heads it "Table of contents" or "Tartalom"; the bare word counts only on its own line, as it opens many a Hungarian sentence
-  if not (text:find("Contents", 1, true) or text:find("Table of contents", 1, true) or text:find("Tartalomjegyzék", 1, true) or ("\n" .. text):find("\n%s*Tartalom%s*\n")) then fail(nil, nil, "no table of contents") end
+  -- Word heads it "Table of contents" or "Tartalom". The bare word opens many a Hungarian sentence
+  -- and heads many a table column, so it counts only on its own line in the first ten pages, with
+  -- an entry ending in a page number among the three lines after it
+  local function word_toc()
+    local pageno = 1
+    local ls = {}
+    for l in (text:gsub("\f", "\n\f")):gmatch("[^\n]+") do
+      if l:find("\f", 1, true) then pageno = pageno + 1; l = l:gsub("\f", "") end
+      if pageno > 10 then break end
+      if l:match("%S") then ls[#ls + 1] = l end
+    end
+    for i, l in ipairs(ls) do
+      if l:match("^%s*Tartalom%s*$") then
+        for j = i + 1, math.min(i + 3, #ls) do
+          if ls[j]:match("%S[%.%s][%.%s]+%d+%s*$") then return true end
+        end
+      end
+    end
+  end
+  if not (text:find("Contents", 1, true) or text:find("Table of contents", 1, true) or text:find("Tartalomjegyzék", 1, true) or word_toc()) then fail(nil, nil, "no table of contents") end
   if not (text:find("Budapest University of Technology", 1, true) or text:find("Budapesti Műszaki", 1, true)) then fail(nil, nil, "the title page does not name the university") end
   for _, m in ipairs({ "[link?]", "[?]", "[missing]", "[citation needed]" }) do
     if text:find(m, 1, true) then fail(nil, nil, m .. " is printed in the PDF: a placeholder left in the text, or an undefined citation") end
