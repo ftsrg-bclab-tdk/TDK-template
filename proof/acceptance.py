@@ -16,6 +16,34 @@ from ci.runtime import snapshot
 from ci.evidence import verify_report
 
 
+class AcceptanceError(Exception):
+    """An acceptance expectation failed; unlike assert, this survives python -O."""
+
+
+def require(condition, message):
+    if not condition:
+        raise AcceptanceError(message)
+
+
+def check_dispatcher_report(report):
+    require(report['gate_outcome'] == 'pass', 'Dispatcher gate did not pass: ' + json.dumps(report, default=str)[:4000])
+    require(report['acceptance_eligible'], 'Dispatcher report is not acceptance eligible')
+
+
+def check_results(positive, smoke_result, runtime, counter_stderr_bytes):
+    require(positive['outcome'] == 'verified', 'Counter model was not verified: ' + str(positive['outcome']))
+    require([r['outcome'] for r in smoke_result['examples']] == ['verified', 'violated'],
+            'Smoke examples did not yield verified then violated')
+    for result in [positive, *smoke_result['examples']]:
+        require(result['runtime'] == runtime['proof_tools'], 'Commands did not reuse identical TLC/JVM resolution')
+    require(counter_stderr_bytes == 0, 'Counter stderr is not empty')
+
+
+def check_initial_state_run(result, initial, stdout):
+    require(result['gate_outcome'] == 'fail', 'Initial-state violation passed the gate: ' + json.dumps(result, default=str)[:4000])
+    require(initial['outcome'] == 'violated', 'Initial-state violation was not reported as violated: ' + stdout[-4000:])
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='tdk-proof-acceptance-') as directory:
         root = Path(directory)
@@ -40,27 +68,27 @@ def main():
         plan = project.make_plan(root, config, sha, args)
         runtime = snapshot(root, 'project.json', 'proof')
         report = project.check(root, config, sha, plan, root / '.project/checks', runtime)
-        assert report['gate_outcome'] == 'pass', report
-        assert report['acceptance_eligible'], report
+        check_dispatcher_report(report)
         verify_report(root / '.project/checks/report.json', repository=config['repository'],
                       tested_sha=plan['source']['tested_sha'], config_sha256=sha, required_components=['proof'])
         positive = json.loads((root / 'proof/results/counter.json').read_text())
         smoke_result = json.loads((root / 'proof/results/smoke.json').read_text())
-        assert positive['outcome'] == 'verified'
-        assert [r['outcome'] for r in smoke_result['examples']] == ['verified', 'violated']
-        for result in [positive, *smoke_result['examples']]:
-            assert result['runtime'] == runtime['proof_tools'], 'Commands did not reuse identical TLC/JVM resolution'
-        assert (root / 'proof/results/counter.json.logs/Counter.stderr').stat().st_size == 0
+        check_results(positive, smoke_result, runtime,
+                      (root / 'proof/results/counter.json.logs/Counter.stderr').stat().st_size)
         # Exercise TLC's distinct initial-state invariant diagnostic through the adapter.
         model = root / 'proof/examples/tlc/Counter.tla'
         model.write_text(model.read_text().replace('Init == value = 0', 'Init == value = Limit + 1'))
         negative = dict(step, name='initial', argv=[a.replace('results/counter.json', 'results/initial.json') for a in step['argv']],
                         result_file='results/initial.json', outputs=['results/initial.json'], allow_empty_outputs=[])
         result = project.run_check(root, config['components']['proof'], negative, root / '.project/initial', False, runtime=runtime)
-        assert result['gate_outcome'] == 'fail', result
-        assert json.loads((root / 'proof/results/initial.json').read_text())['outcome'] == 'violated', (root / 'proof/results/initial.json.logs/Counter.stdout').read_text()
+        check_initial_state_run(result, json.loads((root / 'proof/results/initial.json').read_text()),
+                                (root / 'proof/results/initial.json.logs/Counter.stdout').read_text())
         print('PASS: real positive/negative/initial-state TLC, empty stderr, shared resolution, dispatcher acceptance')
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except AcceptanceError as exc:
+        print('FAIL: ' + str(exc), file=sys.stderr)
+        sys.exit(1)

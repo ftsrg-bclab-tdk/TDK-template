@@ -200,6 +200,93 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(json.loads(result.stdout)["acceptance_eligible"])
 
+    def enable_code_runner(self, test_body="        self.assertTrue(True)\n"):
+        """Enable code exactly as code/README.md documents, with a one-test suite."""
+        source = Path(__file__).resolve().parents[2] / "code/scripts/run_tests.py"
+        (self.root / "code/scripts").mkdir(parents=True)
+        (self.root / "code/tests").mkdir()
+        (self.root / "code/scripts/run_tests.py").write_bytes(source.read_bytes())
+        (self.root / "code/tests/test_fixture.py").write_text(
+            "import unittest\n\nclass Fixture(unittest.TestCase):\n    def test_fixture(self):\n" + test_body)
+        self.config["components"]["code"].update(enabled=True, profiles={"ordinary": [{
+            "name": "tests", "kind": "tests",
+            "argv": [sys.executable, "scripts/run_tests.py", "--output", "results/tests.json"],
+            "timeout": 60, "outputs": ["results/tests.json"], "result_file": "results/tests.json"}]})
+        (self.root / "project.json").write_text(json.dumps(self.config))
+        (self.root / ".gitignore").write_text(".project/\npaper/built.txt\ncode/results/\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.email=test@example.com", "-c", "user.name=Fixture",
+                        "commit", "-qm", "enable code"], check=True)
+        self.args.component = ["code"]
+
+    def check_code(self, directory, clean=False):
+        config, sha = load_project(self.root)
+        plan = project.make_plan(self.root, config, sha, self.args)
+        return project.check(self.root, config, sha, plan, self.root / ".project" / directory, clean=clean)
+
+    def test_code_runner_result_passes_dispatcher_and_rerun_needs_clean(self):
+        self.enable_code_runner()
+        first = self.check_code("first")["components"]["code"]
+        self.assertEqual(first["gate_outcome"], "pass", first)
+        self.assertEqual(first["checks"][0]["outcome"], "pass")
+        stale = self.check_code("stale")["components"]["code"]["checks"][0]
+        self.assertIn("Stale adapter result", stale["reason"])
+        (self.root / "code/results/unrelated.txt").write_text("kept")
+        cleaned = self.check_code("cleaned", clean=True)["components"]["code"]
+        self.assertEqual(cleaned["gate_outcome"], "pass", cleaned)
+        self.assertEqual(cleaned["cleaned"], ["results/tests.json"])
+        self.assertEqual((self.root / "code/results/unrelated.txt").read_text(), "kept")
+        with self.assertRaisesRegex(ValueError, "Report directory already exists.*--report-dir"):
+            self.check_code("first", clean=True)
+
+    def test_failing_code_test_fails_gate(self):
+        self.enable_code_runner("        self.assertTrue(False)\n")
+        result = self.check_code("failing")["components"]["code"]
+        self.assertEqual(result["gate_outcome"], "fail")
+        self.assertEqual(result["checks"][0]["outcome"], "violated")
+
+    def test_clean_prunes_emptied_log_directory_and_refuses_tracked_or_escaping_outputs(self):
+        component = {"cwd": "paper"}
+        logs = self.root / "paper/results/model.json.logs"
+        logs.mkdir(parents=True)
+        (logs / "Model.stdout").write_text("old")
+        (self.root / "paper/results/model.json").write_text("{}")
+        step = {"outputs": ["results/model.json", "results/model.json.logs/Model.stdout"], "result_file": "results/model.json"}
+        self.assertEqual(project.clean_outputs(self.root, component, [step]),
+                         ["results/model.json", "results/model.json.logs/Model.stdout"])
+        self.assertFalse((self.root / "paper/results").exists())
+        self.assertTrue((self.root / "paper/build.py").is_file())
+        with self.assertRaisesRegex(ValueError, "tracked"):
+            project.clean_outputs(self.root, component, [{"outputs": ["build.py"]}])
+        self.assertTrue((self.root / "paper/build.py").is_file())
+        with self.assertRaisesRegex(ValueError, "safe project-relative"):
+            project.clean_outputs(self.root, component, [{"outputs": ["../project.json"]}])
+        (self.root / "outside").mkdir()
+        (self.root / "paper/link").symlink_to(self.root / "outside")
+        with self.assertRaisesRegex(ValueError, "Symlink"):
+            project.clean_outputs(self.root, component, [{"outputs": ["link/file"]}])
+
+    def test_tlc_profile_without_receipt_says_missing_not_mismatch(self):
+        (self.root / "proof").mkdir()
+        self.config["components"]["proof"].update(enabled=True, profiles={"ordinary": [{
+            "name": "counter", "kind": "proof", "argv": ["python3", "tlc.py", "check"], "timeout": 10,
+            "outputs": ["results/counter.json"], "result_file": "results/counter.json"}]})
+        (self.root / "project.json").write_text(json.dumps(self.config))
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.email=test@example.com", "-c", "user.name=Fixture",
+                        "commit", "-qam", "enable proof"], check=True)
+        self.args.component = ["proof"]
+        config, sha = load_project(self.root)
+        plan = project.make_plan(self.root, config, sha, self.args)
+        missing = project.check(self.root, config, sha, plan, self.root / ".project/missing")["components"]["proof"]
+        self.assertIn("TLC runtime receipt missing", missing["reason"])
+        self.assertIn("scripts/ci/runtime.py snapshot --component proof", missing["reason"])
+        stale = {"schema": "runtime-resolution/v1", "source_sha": "a" * 40, "project_config_sha256": sha}
+        with self.assertRaisesRegex(ValueError, "differs from checked source"):
+            project.check(self.root, config, sha, plan, self.root / ".project/stale", stale)
+        current = dict(stale, source_sha=plan["source"]["tested_sha"], tools={}, components=["paper"])
+        wrong = project.check(self.root, config, sha, plan, self.root / ".project/wrong", current)["components"]["proof"]
+        self.assertNotIn("missing", wrong["reason"])
+
     def test_full_request_rejects_successful_smoke_result(self):
         native={"schema":"component-result/v1","kind":"benchmark","outcome":"pass","mode":"smoke","parameters":{},
                 "measurements":[{"name":"time","value":1.0,"unit":"s"}]}

@@ -9,9 +9,41 @@ outside tracked source.
 The inherited `justfile` supplies recipe names for build, test, evaluation,
 robustness, reproduction and demos. Those research recipes are unconfigured and
 exit with an error until replaced. `just hygiene` checks this component's source
-and imported history. Root `project.json` leaves code checks disabled; enable them
-only after real commands and structured test results exist. The old workflows in
-`code/.github/workflows/` are retained source, not active GitHub workflows.
+and imported history. The old workflows in `code/.github/workflows/` are retained
+source, not active GitHub workflows.
+
+## Project checks
+
+Root `project.json` leaves code checks disabled. Enable them once `tests/` holds
+real tests. `scripts/run_tests.py` runs the `unittest` suite under `tests/` and
+writes a `component-result/v1` report, the same structured result the proof and
+benchmark adapters write. From this directory:
+
+```sh
+python3 scripts/run_tests.py --output results/tests.json
+```
+
+Test modules import project code relative to `code/`, for example
+`from src.parser import parse`. Failures, errors and import errors make the
+outcome `violated`. A suite that runs nothing reports `unknown`, which cannot pass
+a check. The output path must be new. To select the suite, set
+`components.code.enabled` to `true` and its `profiles` to:
+
+```json
+{
+  "ordinary": [{
+    "name": "tests", "kind": "tests",
+    "argv": ["python3", "scripts/run_tests.py", "--output", "results/tests.json"],
+    "timeout": 600, "outputs": ["results/tests.json"], "result_file": "results/tests.json"
+  }]
+}
+```
+
+When a suite uses another framework, keep the profile and replace the runner with
+one that writes the same `tests` counts. `project.py check` refuses to run over
+earlier results. To rerun it locally, pass `--clean`, which deletes this profile's
+declared outputs first, or delete `results/` yourself. Each rerun also needs a new
+`--report-dir`, or the previous `.project/checks/` removed.
 
 ## Development container
 

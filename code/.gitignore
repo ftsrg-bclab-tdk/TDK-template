@@ -8,3 +8,6 @@ wallets*
 *.pem
 *.key
 .claude/settings.local.json
+
+# Structured test evidence from scripts/run_tests.py; each check writes new files.
+/results/
