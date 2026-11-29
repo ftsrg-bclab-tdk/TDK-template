@@ -36,13 +36,13 @@ The template has one set of sources and two \LaTeX{} roots, so it builds two PDF
     Locally & \texttt{make draft} or \texttt{make all} & \texttt{make final} \\
     On Overleaf & root \texttt{paper-draft.tex} & root \texttt{paper-final.tex} \\
     Output & \texttt{draft.pdf} & \texttt{final.pdf} \\
-    Contains & the todo list, the Checks page, the notes, beats and gap markers, the paper, this guide & the paper only \\
+    Contains & the todo list, the Checks page, the notes, beats and gap markers, the paper, this guide & the paper, with a red [missing] or [citation needed] for each gap marker left \\
     Read by & you and your advisors, while you write & the TDK reviewers, the lint in CI, the self-score and the expert personas \\
     \bottomrule
   \end{tabularx}
 \end{table}
 
-\paragraph{\emph{Final} names the format, not the state of the paper.} A final PDF builds from your first day. It hides every todo, beat and gap marker, so it can look finished while half the paper is missing. Read it every week to see what reviewers will see, and run \texttt{make check-submit} to learn whether it is ready. The draft build is also separate from the \texttt{draft} phase of the lifecycle and from the full draft, the anchor we approve (\cref{guide:lifecycle}). You build both PDFs in every phase.
+\paragraph{\emph{Final} names the format, not the state of the paper.} A final PDF builds from your first day. It hides every todo and beat and prints a gap marker only as a short red [missing] or [citation needed] (\cref{guide:latex:todo}), so it can look nearly finished while half the paper is missing. Read it every week to see what reviewers will see, and run \texttt{make check-submit} to learn whether it is ready. The draft build is also separate from the \texttt{draft} phase of the lifecycle and from the full draft, the anchor we approve (\cref{guide:lifecycle}). You build both PDFs in every phase.
 
 \paragraph{What is made from the builds.} The lint and paper CI produce four more outputs:
 \begin{description}[noitemsep]

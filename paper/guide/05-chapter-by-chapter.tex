@@ -177,6 +177,7 @@ Name this section after the model. For the registry, describe the valid credenti
 \textbf{Out of scope:} state here which attacks you do not address, and why, so reviewers can distinguish exclusions from omissions.
 State guarantees as \enquote{under these assumptions, against this adversary, the following holds}. The evaluation's correctness table (\cref{guide:tab:correctness}) records how each was checked.
 \textbf{When your contribution is an analysis or a tool,} the same four parts apply to what it analyses. The adversary is whoever sees what the analysed system makes public; the assumptions are your analysis model and what the analysis trusts, such as the extraction of the model and the solver; and the guarantees say what a reported result means, typically that it is sound. What the analysis does not find is no guarantee: completeness belongs to the limitations.
+\textbf{When your topic has no adversary,} as in reliability, performance or model generation, the fault or hazard classes count as the threats: a random hardware failure, a crashed node, a conflicting concurrent write. List them in \texttt{threats} with \texttt{thr:} labels like adversaries. The assumptions then say which faults occur and how, and the guarantees what holds despite them.
 
 \subsection[Adversary]{Adversary\skimmark}\label{guide:chapters:adversary}
 In the example box, show each adversary and the guarantee that stops it.
