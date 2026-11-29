@@ -51,7 +51,8 @@ local function body_font(d)
 end
 local function is_serif(fam)
   fam = fam:lower()
-  for _, p in ipairs({ "times", "termes", "nimbus", "libertin", "garamond", "palatino", "pagella", "charter", "minion", "cambria", "georgia", "stix", "crimson", "baskerville", "caslon", "lmroman", "cmr", "latin modern roman", "computer modern", "utopia", "erewhon", "source serif", "noto serif", "dejavu serif", "liberation serif", "gentium", "alegreya", "merriweather", "charis", "bookman", "century", "schola", "bonum", "newtx", "txfonts", "tex gyre termes" }) do
+  -- sfrm is cm-super's Computer Modern Roman, under the name T1 LaTeX embeds (its sans is sfss, not on this list)
+  for _, p in ipairs({ "times", "termes", "nimbus", "libertin", "garamond", "palatino", "pagella", "charter", "minion", "cambria", "georgia", "stix", "crimson", "baskerville", "caslon", "lmroman", "cmr", "sfrm", "latin modern roman", "computer modern", "utopia", "erewhon", "source serif", "noto serif", "dejavu serif", "liberation serif", "gentium", "alegreya", "merriweather", "charis", "bookman", "century", "schola", "bonum", "newtx", "txfonts", "tex gyre termes", "junicode" }) do
     if fam:find(p, 1, true) then return true end
   end
   return false

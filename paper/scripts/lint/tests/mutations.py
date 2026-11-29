@@ -586,6 +586,10 @@ MUTATIONS = [
     ("a font declared but never drawn is not a finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "!font not embedded: Courier", {"args": "--doc tiny --phase submit"}),
     # the title and the author metadata are two errors, so one finding for Helvetica's two font objects is three
     ("a font name in several font objects is one finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (680, "More text.", 12, 72, 2)], ("Helvetica", "Helvetica", "Courier")), "3 error(s)", {"args": "--doc tiny --phase submit"}),
+    # the body font's family, read from the PDF: serifs off the usual list are serifs, and cm-super's sans is still not one
+    ("Junicode is a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("Junicode",)), "body font is Junicode, a serif", {"args": "--doc tiny --phase submit", "exit": 0}),
+    ("cm-super's roman is a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("SFRM1200",)), "body font is SFRM1200, a serif", {"args": "--doc tiny --phase submit", "exit": 0}),
+    ("cm-super's sans is not a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("SFSS1200",)), "body font SFSS1200 is not a serif", {"args": "--doc tiny --phase submit", "exit": 1}),
     ("pdf-parts without a PDF is skipped", "pdf-parts", lambda d: None, "skipped", {"args": "--doc nosuchdoc --phase submit", "fresh": True}),
     # a math script is set small by design and touches its base; a figure label stands alone
     ("a math subscript is not small text", "pdf-smalltext", pdf_with("tiny.pdf", [(700, "w", 10, 72), (698, "t+1", 6, 80)]), "!below 10 pt", {"args": "--doc tiny --phase submit", "exit": 0}),
