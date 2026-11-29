@@ -22,7 +22,9 @@ local function doc()
   if parsed then return parsed end
   if not C.have("pdftohtml") then return nil, "pdftohtml not installed" end
   if not C.exists(pdf()) then return nil, "no " .. pdf() .. " (pdf-file fails on it)" end
-  local xml = C.run(string.format("pdftohtml -xml -i -q -zoom 1 -stdout %q", pdf())) or ""
+  -- -nodrm: a PDF that forbids copying its text is read all the same, as pdftotext reads it;
+  -- pdftohtml would refuse it otherwise, and -q hides the refusal
+  local xml = C.run(string.format("pdftohtml -xml -i -q -nodrm -zoom 1 -stdout %q", pdf())) or ""
   local d = { pages = {}, fonts = {}, outline = {} }
   local page
   local depth = 0
@@ -77,23 +79,37 @@ rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (
   -- pdffonts lists every font a page or figure declares, pdftohtml only those that draw text: a
   -- figure export (jsPDF) declares the base fonts and draws none of them. pdftohtml drops the
   -- subset prefix (doc() does) and the style after a hyphen or comma, so the names are compared
-  -- without either. Without pdftohtml, every font counts as drawn
-  local function base(name) return name:gsub("^%u%u%u%u%u%u%+", ""):gsub("[-,].*$", ""):lower() end
+  -- without either, and without spaces. The key may only be coarse: fonts that share it all count
+  -- as drawn, so the check fails more, never less. Without pdftohtml, or when it read no page,
+  -- every font counts as drawn
+  local function base(name) return (name:gsub("^%u%u%u%u%u%u%+", ""):gsub("[-,].*$", ""):gsub("%s+", ""):lower()) end
   local drawn
   local d = doc()
-  if d then drawn = {}; for _, f in pairs(d.fonts) do drawn[base(f.family)] = true end end
-  local n, type3 = 0, 0
+  if d and #d.pages > 0 then drawn = {}; for _, f in pairs(d.fonts) do drawn[base(f.family)] = true end end
+  -- the columns are those of the dashed line under the header. A name may hold spaces (Times New
+  -- Roman), and a name longer than its column pushes the rest of the line right; the columns after
+  -- the name have fixed widths, so they are counted from the line's end
+  local rows = {}
+  for l in fonts:gmatch("[^\n]+") do rows[#rows + 1] = l end
+  local dashes, cols = rows[2] or "", {}
+  for a, b in dashes:gmatch("()%-+()") do cols[#cols + 1] = { a, b - 1 } end
+  local function column(l, i)
+    local shift = #l - #dashes
+    if i == 1 then return C.trim(l:sub(1, cols[1][2] + shift)) end
+    return C.trim(l:sub(cols[i][1] + shift, cols[i][2] + shift))
+  end
+  local type3 = 0
   local unembedded = {} -- one finding per name: pdffonts lists one line per font object, and each figure brings its own
-  for l in fonts:gmatch("[^\n]+") do
-    n = n + 1
-    if n > 2 then
-      local name, typ, emb = l:match("^(%S+)%s+(.-)%s+%S+%s+(%a+)%s+%a+%s+%a+%s+%d+")
-      if emb == "no" and (not drawn or not name or drawn[base(name)]) and not unembedded[name or l] then
-        unembedded[name or l] = true
-        fail(nil, nil, "font not embedded: " .. (name or l))
-      end
-      if typ and typ:match("Type 3") then type3 = type3 + 1 end
+  for n = 3, #rows do
+    local l = rows[n]
+    local name, typ, emb
+    if #cols >= 4 then name, typ, emb = column(l, 1), column(l, 2), column(l, 4) end
+    if name == "" then name = nil end
+    if emb == "no" and (not drawn or not name or drawn[base(name)]) and not unembedded[name or l] then
+      unembedded[name or l] = true
+      fail(nil, nil, "font not embedded: " .. (name or l))
     end
+    if typ and typ:match("Type 3") then type3 = type3 + 1 end
   end
   -- a Type 3 font draws its glyphs as PDF procedures, and pdffonts names it [none]. In the
   -- first-place papers they came from figure exports, were vector and printed without fault; a

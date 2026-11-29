@@ -20,6 +20,7 @@ student's paper keeps the file but never runs it.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -142,12 +143,30 @@ def tag_line(rel, n, comment):
     return f
 
 
-def pdf_with(rel, lines, fonts=("Helvetica", "Courier")):
+PDF_PAD = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+
+
+def rc4(key, data):
+    s, j = list(range(256)), 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out, i, j = bytearray(), 0, 0
+    for c in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(c ^ s[(s[i] + s[j]) % 256])
+    return bytes(out)
+
+
+def pdf_with(rel, lines, fonts=("Helvetica", "Courier"), locked=False):
     """A one-page PDF of the given (y, text) lines in 12 pt Helvetica at x = 72, or (y, text, size,
     x) runs, or (y, text, size, x, 2) runs in Courier, as a listing's run is, for the PDF rules,
     which read what pdftotext and pdftohtml see: a built PDF cannot be mutated in place. fonts are
     the page's fonts /F1, /F2, ..., none of them embedded: a base font name each, or "Type3" for a
-    Type 3 font of one glyph, a filled square for the letter a."""
+    Type 3 font of one glyph, a filled square for the letter a. locked encrypts it (RC4, 40 bits, an
+    empty user password) with copying forbidden, which pdftohtml refuses unless told -nodrm."""
     def f(d):
         body = "".join(f"BT /F{font} {size} Tf {x} {y} Td ({t.replace('(', '').replace(')', '')}) Tj ET\n" for y, t, size, x, font in ((*l, 12, 72, 1)[:5] if len(l) == 2 else (*l, 1)[:5] if len(l) == 4 else l for l in lines))
         res = " ".join(f"/F{i} {4 + i} 0 R" for i in range(1, len(fonts) + 1))
@@ -164,13 +183,26 @@ def pdf_with(rel, lines, fonts=("Helvetica", "Courier")):
             else:
                 objs.append(f"<< /Type /Font /Subtype /Type1 /BaseFont /{n} >>")
         objs += extra
+        trailer = ""
+        if locked:
+            perms, fid = -20, b"0123456789abcdef"  # print, modify and annotate, but not copy
+            owner = rc4(hashlib.md5(b"owner" + PDF_PAD[:27]).digest()[:5], PDF_PAD)
+            key = hashlib.md5(PDF_PAD + owner + perms.to_bytes(4, "little", signed=True) + fid).digest()[:5]
+            for i, o in enumerate(objs, 1):
+                if "\nstream\n" in o:
+                    head, data = o.split("\nstream\n", 1)
+                    data = data[:-len("endstream")].encode("latin-1")
+                    okey = hashlib.md5(key + i.to_bytes(3, "little") + b"\0\0").digest()[:10]
+                    objs[i - 1] = f"{head}\nstream\n{rc4(okey, data).decode('latin-1')}endstream"
+            objs.append(f"<< /Filter /Standard /V 1 /R 2 /O <{owner.hex()}> /U <{rc4(key, PDF_PAD).hex()}> /P {perms} >>")
+            trailer = f" /Encrypt {len(objs)} 0 R /ID [<{fid.hex()}> <{fid.hex()}>]"
         out, offsets = "%PDF-1.4\n", []
         for i, o in enumerate(objs, 1):
             offsets.append(len(out))
             out += f"{i} 0 obj\n{o}\nendobj\n"
         xref = len(out)
         out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
-        out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R{trailer} >>\nstartxref\n{xref}\n%%EOF\n"
         (d / rel).write_bytes(out.encode("latin-1"))
     return f
 
@@ -589,6 +621,10 @@ MUTATIONS = [
     ("a Type 3 font is a warning", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (650, "aaa", 12, 72, 3)], ("Helvetica", "Courier", "Type3")), " warn 1 Type 3 font", {"args": "--doc tiny --phase submit"}),
     # pdf_with's page declares Helvetica and Courier, neither embedded, and draws only the first: a figure export declares fonts it never draws
     ("a font that draws text and is not embedded fails", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "FAIL font not embedded: Helvetica", {"args": "--doc tiny --phase submit"}),
+    # pdffonts prints a name with its spaces, and the name is read by the header's columns
+    ("a font name with spaces that draws text and is not embedded fails", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")], ("Times#20New#20Roman", "Courier")), "FAIL font not embedded: Times New Roman", {"args": "--doc tiny --phase submit"}),
+    # a PDF that forbids copying its text is read all the same, so its fonts are known to draw text or not
+    ("a copy-locked PDF still reports its fonts that are not embedded", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")], locked=True), "FAIL font not embedded: Helvetica", {"args": "--doc tiny --phase submit"}),
     ("a font declared but never drawn is not a finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "!font not embedded: Courier", {"args": "--doc tiny --phase submit"}),
     # the title and the author metadata are two errors, so one finding for Helvetica's two font objects is three
     ("a font name in several font objects is one finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (680, "More text.", 12, 72, 2)], ("Helvetica", "Helvetica", "Courier")), "3 error(s)", {"args": "--doc tiny --phase submit"}),
