@@ -590,6 +590,10 @@ MUTATIONS = [
     ("Junicode is a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("Junicode",)), "body font is Junicode, a serif", {"args": "--doc tiny --phase submit", "exit": 0}),
     ("cm-super's roman is a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("SFRM1200",)), "body font is SFRM1200, a serif", {"args": "--doc tiny --phase submit", "exit": 0}),
     ("cm-super's sans is not a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("SFSS1200",)), "body font SFSS1200 is not a serif", {"args": "--doc tiny --phase submit", "exit": 1}),
+    # a Word table of contents is headed "Table of contents" or "Tartalom"; the bare word on its own line, as "Tartalom" opens many a sentence
+    ("a table of contents headed in Word's English", "pdf-parts", pdf_with("tiny.pdf", [(700, "Table of contents")]), "!no table of contents", {"args": "--doc tiny --phase submit"}),
+    ("a table of contents headed in Word's Hungarian", "pdf-parts", pdf_with("tiny.pdf", [(700, "Tartalom")]), "!no table of contents", {"args": "--doc tiny --phase submit"}),
+    ("the word Tartalom in a sentence is no table of contents", "pdf-parts", pdf_with("tiny.pdf", [(700, "Tartalom alapu szures")]), "no table of contents", {"args": "--doc tiny --phase submit"}),
     ("pdf-parts without a PDF is skipped", "pdf-parts", lambda d: None, "skipped", {"args": "--doc nosuchdoc --phase submit", "fresh": True}),
     # a math script is set small by design and touches its base; a figure label stands alone
     ("a math subscript is not small text", "pdf-smalltext", pdf_with("tiny.pdf", [(700, "w", 10, 72), (698, "t+1", 6, 80)]), "!below 10 pt", {"args": "--doc tiny --phase submit", "exit": 0}),

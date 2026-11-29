@@ -298,7 +298,8 @@ rule("pdf-parts", "pdf", "check", "submit", "the parts we require are in the PDF
     if not found then fail(nil, nil, "missing from the PDF: " .. alt:gsub("|", " or ")) end
   end
   for _, f in ipairs(p.forbids) do if text:find(f, 1, true) then warn(nil, nil, f .. " is in the PDF; the TDK call says to leave the student declaration out") end end
-  if not (text:find("Contents", 1, true) or text:find("Tartalomjegyzék", 1, true)) then fail(nil, nil, "no table of contents") end
+  -- Word heads it "Table of contents" or "Tartalom"; the bare word counts only on its own line, as it opens many a Hungarian sentence
+  if not (text:find("Contents", 1, true) or text:find("Table of contents", 1, true) or text:find("Tartalomjegyzék", 1, true) or ("\n" .. text):find("\n%s*Tartalom%s*\n")) then fail(nil, nil, "no table of contents") end
   if not (text:find("Budapest University of Technology", 1, true) or text:find("Budapesti Műszaki", 1, true)) then fail(nil, nil, "the title page does not name the university") end
   for _, m in ipairs({ "[link?]", "[?]", "[missing]", "[citation needed]" }) do
     if text:find(m, 1, true) then fail(nil, nil, m .. " is printed in the PDF: a placeholder left in the text, or an undefined citation") end
