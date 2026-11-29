@@ -30,6 +30,8 @@ class FakeZenodo:
 
     def get(self, dep):
         self.calls.append(('get', dep))
+        if dep not in self.deposits:
+            raise RemoteError(404)
         return copy.deepcopy(self.deposits[dep])
 
     def create(self, metadata):
@@ -73,6 +75,14 @@ class FakeZenodo:
         self.trip('delete_inherited', True)
         self.deposits[dep]['files'] = [f for f in self.deposits[dep]['files'] if f['id'] != file_id]
         self.trip('delete_inherited')
+
+    def delete(self, dep):
+        self.calls.append(('abandon', dep))
+        self.trip('abandon', True)
+        if self.deposits[dep]['submitted']:
+            raise RemoteError(403)
+        del self.deposits[dep]
+        self.trip('abandon')
 
     def publish(self, dep):
         self.calls.append(('publish', dep))
@@ -403,6 +413,10 @@ class PublisherTests(unittest.TestCase):
         with patch.object(sys,'argv',args), patch.dict(os.environ,{'ZENODO_TOKEN':'synthetic-secret'}), patch('publisher.Zenodo',return_value=self.api), patch('builtins.print'):
             main()
         self.assertEqual(json.loads(out.read_bytes())['status'],'staged')
+        args[args.index('stage')]='abandon'
+        with patch.object(sys,'argv',args), patch.dict(os.environ,{'ZENODO_TOKEN':'synthetic-secret'}), patch('publisher.Zenodo',return_value=self.api), patch('builtins.print'):
+            main()
+        self.assertEqual(json.loads(out.read_bytes())['schema'],'publication-abandon/v1')
         context['kind']='external-inputs'
         with self.assertRaises(ValueError):
             validate_context(context,self.bundle,42)
@@ -434,6 +448,61 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.service('study-2',bundle,expected).recover('research',digest(encode(state)),adoption_id=102)
         self.assertEqual(self.mutation_count('metadata'),0)
+
+    def corrected_bundle(self):
+        self.metadata['title'] = 'Synthetic test only, corrected after review'
+        self.fixture.write('meta.json', encode(self.metadata))
+        self.fixture.commit()
+        self.fixture.run_pack('corrected')
+        path = self.root/'corrected'
+        expected = digest((path/'receipt.json').read_bytes())
+        return read_bundle(path, expected), expected
+
+    def test_abandon_rejected_draft_allows_corrected_stage(self):
+        self.service().run('stage')
+        bundle, expected = self.corrected_bundle()
+        with self.assertRaisesRegex(ValueError, 'abandon its unpublished draft'):
+            self.service('study-2', bundle, expected).run('stage')
+        result = self.service().abandon()
+        self.assertEqual(result['records'], {'research': 101})
+        self.assertNotIn(101, self.api.deposits)
+        self.assertEqual(self.service().abandon()['status'], 'abandoned')
+        self.assertEqual(self.mutation_count('abandon'), 1)
+        with self.assertRaisesRegex(ValueError, 'abandoned'):
+            self.service().run('stage')
+        staged = self.service('study-2', bundle, expected).run('stage')
+        self.assertEqual(staged['status'], 'staged')
+        self.assertEqual(self.api.deposits[102]['metadata']['title'], self.metadata['title'])
+        self.assertEqual(self.mutation_count('newversion'), 0)
+        with self.assertRaisesRegex(ValueError, 'Unknown operation'):
+            self.service('never-staged').abandon()
+
+    def test_abandon_refuses_submitted_or_published_records(self):
+        self.service().run('stage')
+        self.api.deposits[101].update(submitted=True, state='done')
+        with self.assertRaisesRegex(ValueError, 'submitted or published'):
+            self.service().abandon()
+        self.assertEqual(self.store.read()[0]['operations']['study-1']['records']['research']['status'], 'staged')
+        self.assertEqual(self.service().run('reconcile')['status'], 'published')
+        with self.assertRaisesRegex(ValueError, 'published record'):
+            self.service().abandon()
+        self.assertEqual(self.mutation_count('abandon'), 0)
+        self.assertIn(101, self.api.deposits)
+
+    def test_interrupted_abandon_finishes_on_rerun(self):
+        for failure, deletes in ((('abandon', False), 1), (('abandon', True), 2)):
+            with self.subTest(failure=failure):
+                self.setUp()
+                self.service().run('stage')
+                self.api.failure = failure
+                with self.assertRaises(RemoteError):
+                    self.service().abandon()
+                record = self.store.read()[0]['operations']['study-1']['records']['research']
+                self.assertEqual(record['pending']['action'], 'abandon')
+                self.assertEqual(self.service().abandon()['status'], 'abandoned')
+                self.assertEqual(self.mutation_count('abandon'), deletes)
+                self.assertNotIn(101, self.api.deposits)
+                self.assertIn('abandoned_at', self.store.read()[0]['operations']['study-1'])
 
     def test_package_tamper_prevents_api_calls(self):
         (self.bundle_dir/'research.zip').write_bytes(b'changed')

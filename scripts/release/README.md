@@ -77,7 +77,7 @@ Tests use temporary Git repositories and synthetic reference packages only. Sche
 
 ## Student publication and durable operation state
 
-`publisher.py` implements `stage`, `reconcile`, `publish`, and `receipt`. It reads and revalidates an already staged directory and never invokes the packager/build scripts, executes selected source, or extracts ZIPs. Metadata files are Zenodo metadata objects with explicit title, description, creators, upload_type, version, publication_date and access_right/license/access conditions. The manifest access must agree. Old/reserved DOIs are rejected in new metadata. A deterministic operation marker is appended to the uploaded description for crash recovery.
+`publisher.py` implements `stage`, `reconcile`, `publish`, `receipt` and `abandon`. It reads and revalidates an already staged directory and never invokes the packager/build scripts, executes selected source, or extracts ZIPs. Metadata files are Zenodo metadata objects with explicit title, description, creators, upload_type, version, publication_date and access_right/license/access conditions. The manifest access must agree. Old/reserved DOIs are rejected in new metadata. A deterministic operation marker is appended to the uploaded description for crash recovery.
 
 ```sh
 # ZENODO_TOKEN comes from the student's repository secret, never a CLI argument.
@@ -88,7 +88,7 @@ python scripts/release/publisher.py --phase stage \
   --registry-file /durable/authorized/registry.json --output /output/publication.json
 ```
 
-Use the same operation/candidate identity for `publish` after advisor review and `reconcile` after an uncertain response. `receipt` also re-verifies remote state. `--environment production` is an explicit target switch, not permission to publish an unreviewed candidate. Sandbox/production registries cannot mix. An incomplete operation writes a status receipt and exits 2; successful phase completion exits 0. Metadata, filenames and states can be private: keep logs/receipts in the authorized project stores.
+Use the same operation/candidate identity for `publish` after advisor review and `reconcile` after an uncertain response. When the advisor rejects a staged draft, `abandon` with the same identity reads each draft back, refuses if any record is submitted or published, deletes the unsubmitted drafts and marks the operation abandoned in the journal. A corrected candidate can then be staged under a new operation ID. A rerun after an interrupted abandon finishes it: a draft that is already gone (HTTP 404 or 410) counts as deleted. An abandon refuses while a create, new-version or publish outcome is unresolved; reconcile or recover that first. The phase writes a `publication-abandon/v1` result instead of a publication receipt. `receipt` also re-verifies remote state. `--environment production` is an explicit target switch, not permission to publish an unreviewed candidate. Sandbox/production registries cannot mix. An incomplete operation writes a status receipt and exits 2; successful phase completion exits 0. Metadata, filenames and states can be private: keep logs/receipts in the authorized project stores.
 
 Context shape (provided by CI's independently verified transport):
 
