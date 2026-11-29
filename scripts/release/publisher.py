@@ -580,8 +580,9 @@ class Publisher:
                 return None  # This tool read the draft and sent the DELETE; it is gone.
             # The draft may only be invisible to this token. Keep ownership.
             raise ValueError(f'Zenodo returned HTTP {exc.status} for deposition {state["deposition_id"]} '
-                             'before this tool sent a DELETE; check that ZENODO_TOKEN belongs to the account '
-                             'that owns the draft. Ownership is kept') from exc
+                             'before this tool sent a DELETE. Either ZENODO_TOKEN belongs to another account, or '
+                             'the draft was deleted in Zenodo\'s web interface; the second case needs operator '
+                             'registry repair (scripts/release/README.md). Ownership is kept') from exc
 
     def abandon_result(self, status):
         return {'schema': 'publication-abandon/v1', 'status': status,
@@ -614,7 +615,8 @@ class Publisher:
                         continue
                     remote = self.read_draft(key, state)
                     if remote is not None and (remote.get('submitted') is not False or remote.get('state') == 'done'):
-                        raise ValueError('Deposition is submitted or published and cannot be abandoned')
+                        raise ValueError('Deposition is submitted or published and cannot be abandoned; if it was published in '
+                                         'Zenodo\'s web interface during an abandon, the journal needs operator registry repair')
                     drafts[key] = remote
                 key = 'operation'
                 # Journal the intent before the first DELETE: from here on only
