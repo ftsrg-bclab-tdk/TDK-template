@@ -82,11 +82,15 @@ rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (
   local d = doc()
   if d then drawn = {}; for _, f in pairs(d.fonts) do drawn[base(f.family)] = true end end
   local n, type3 = 0, 0
+  local unembedded = {} -- one finding per name: pdffonts lists one line per font object, and each figure brings its own
   for l in fonts:gmatch("[^\n]+") do
     n = n + 1
     if n > 2 then
       local name, typ, emb = l:match("^(%S+)%s+(.-)%s+%S+%s+(%a+)%s+%a+%s+%a+%s+%d+")
-      if emb == "no" and (not drawn or not name or drawn[base(name)]) then fail(nil, nil, "font not embedded: " .. (name or l)) end
+      if emb == "no" and (not drawn or not name or drawn[base(name)]) and not unembedded[name or l] then
+        unembedded[name or l] = true
+        fail(nil, nil, "font not embedded: " .. (name or l))
+      end
       if typ and typ:match("Type 3") then type3 = type3 + 1 end
     end
   end

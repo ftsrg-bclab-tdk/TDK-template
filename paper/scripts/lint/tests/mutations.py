@@ -584,6 +584,8 @@ MUTATIONS = [
     # pdf_with's page declares Helvetica and Courier, neither embedded, and draws only the first: a figure export declares fonts it never draws
     ("a font that draws text and is not embedded fails", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "FAIL font not embedded: Helvetica", {"args": "--doc tiny --phase submit"}),
     ("a font declared but never drawn is not a finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "!font not embedded: Courier", {"args": "--doc tiny --phase submit"}),
+    # the title and the author metadata are two errors, so one finding for Helvetica's two font objects is three
+    ("a font name in several font objects is one finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (680, "More text.", 12, 72, 2)], ("Helvetica", "Helvetica", "Courier")), "3 error(s)", {"args": "--doc tiny --phase submit"}),
     ("pdf-parts without a PDF is skipped", "pdf-parts", lambda d: None, "skipped", {"args": "--doc nosuchdoc --phase submit", "fresh": True}),
     # a math script is set small by design and touches its base; a figure label stands alone
     ("a math subscript is not small text", "pdf-smalltext", pdf_with("tiny.pdf", [(700, "w", 10, 72), (698, "t+1", 6, 80)]), "!below 10 pt", {"args": "--doc tiny --phase submit", "exit": 0}),
