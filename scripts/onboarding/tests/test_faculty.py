@@ -75,8 +75,26 @@ class FacultyImportTest(unittest.TestCase):
         self.assertIn("\\include{content/01-bevezetes} % the main text starts here", draft)
         self.assertNotIn("\\include{content/02-background}", draft)
         self.assertIn("\\newcommand{\\lintphase}{plan}", draft)
-        # Unused template skeletons stay, unchanged.
-        self.assertEqual((REPO / "paper/content/02-background.tex").read_bytes(), (self.paper / "content/02-background.tex").read_bytes())
+        # Unused template skeletons, still the template's bytes, are deleted and listed.
+        for name in ("02-background", "03-approach", "05-evaluation", "06-related-work", "07-conclusion"):
+            self.assertFalse((self.paper / "content" / (name + ".tex")).exists(), name)
+            self.assertIn("  content/" + name + ".tex\n", output)
+        self.assertIn("Template chapters deleted", output)
+        self.assertNotIn("orphans", output)
+
+    def test_changed_skeleton_is_kept_and_a_pristine_one_deleted(self):
+        changed = self.paper / "content/02-background.tex"
+        changed.write_bytes(changed.read_bytes() + b"\nMy own background notes.\n")
+        before = changed.read_bytes()
+        code, output = self.call("--import-faculty", str(FIXTURE), "--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn("Template chapters that would be deleted", output)
+        self.assertTrue((self.paper / "content/03-approach.tex").exists())
+        code, output = self.call("--import-faculty", str(FIXTURE))
+        self.assertEqual(code, 0, output)
+        self.assertEqual(before, changed.read_bytes())
+        self.assertFalse((self.paper / "content/03-approach.tex").exists())
+        self.assertIn("orphans (advice): content/02-background.tex", output)
 
     def test_confirmed_suggestions_add_only_labels_lists_and_definitions(self):
         code, output = self.call("--import-faculty", str(FIXTURE), "--accept-suggestions", "--label", "content/lessons.tex=implementation")
@@ -147,15 +165,47 @@ class FacultyImportTest(unittest.TestCase):
         self.assertEqual(code, 2, output)
         self.assertIn("Unsafe path", output)
 
-    def test_hungarian_paper_is_reported(self):
+    def hungarian_source(self, *replacements):
         source = Path(self.tmp.name) / "hu"
+        shutil.rmtree(source, ignore_errors=True)
         shutil.copytree(FIXTURE, source)
         main = source / "thesis.tex"
-        main.write_text(main.read_text().replace("%\\input{include/thesis-hu}\n\\input{include/thesis-en}", "\\input{include/thesis-hu}"))
-        code, output = self.call("--import-faculty", str(source), "--dry-run")
+        text = main.read_text()
+        for old, new in replacements:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        main.write_text(text)
+        return source
+
+    def test_hungarian_paper_is_refused_without_the_flag(self):
+        switch = "%\\input{include/thesis-hu}\n\\input{include/thesis-en}"
+        cases = {"\\input{include/thesis-hu}": [(switch, "\\input{include/thesis-hu}")],
+                 "babel's main language": [(switch, "\\usepackage[english,magyar]{babel}")],
+                 "a \\documentclass option": [(switch, ""), ("[11pt,a4paper,oneside]", "[11pt,a4paper,oneside,magyar]")]}
+        for declared, replacements in cases.items():
+            with self.subTest(declared=declared):
+                source = self.hungarian_source(*replacements)
+                before = tree(self.root)
+                code, output = self.call("--import-faculty", str(source))
+                self.assertEqual(code, 1, output)
+                self.assertIn("The paper is Hungarian (" + declared + ")", output)
+                self.assertIn("rerun with --accept-english", output)
+                self.assertEqual(before, tree(self.root))
+
+    def test_hungarian_paper_imports_as_english_with_the_flag(self):
+        source = self.hungarian_source(("%\\input{include/thesis-hu}\n\\input{include/thesis-en}", "\\input{include/thesis-hu}"))
+        code, output = self.call("--import-faculty", str(source), "--accept-english")
         self.assertEqual(code, 0, output)
         self.assertIn("(main file thesis.tex, Hungarian)", output)
-        self.assertIn("This template builds English papers", output)
+        self.assertIn("imported as English (--accept-english)", output)
+        self.assertIn("\\input{include/thesis-en}", (self.paper / "draft.tex").read_text())
+        self.assertTrue((self.paper / "content/01-bevezetes.tex").is_file())
+
+    def test_the_faculty_switch_decides_over_babel(self):
+        source = self.hungarian_source(("\\input{include/packages}", "\\input{include/packages}\n\\usepackage[english,magyar]{babel}"))
+        code, output = self.call("--import-faculty", str(source), "--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn("(main file thesis.tex, English)", output)
 
     def test_label_on_a_non_chapter_is_an_error(self):
         code, output = self.call("--import-faculty", str(FIXTURE), "--dry-run", "--label", "content/abstract.tex=intro")
