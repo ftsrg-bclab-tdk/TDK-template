@@ -50,6 +50,32 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(state["github"]["identifier"]["value"], "student-name")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_later_leaves_account_pending_and_moves_on(self):
+        answers = iter(["later", "student@example.invalid", True])
+        def ask(prompt):
+            try:
+                return next(answers)
+            except StopIteration:
+                raise EOFError
+        events = []
+        result = session.collect(self.path, self.catalog, ask, events.append)
+        self.assertTrue(result["interrupted"])
+        self.assertEqual(result["pending"], ["github", "orcid", "zotero", "zenodo"])
+        self.assertIn({"event": "deferred", "service": "github"}, events)
+        state = session.load(self.path, self.catalog)
+        self.assertIsNone(state["github"]["identifier"])
+        self.assertEqual(state["github"]["account"]["status"], "pending")
+        self.assertEqual(state["overleaf"]["account"]["status"], "manual_attested")
+
+    def test_later_on_confirmation_is_pending_not_attested(self):
+        answers = iter(["student-name", "later", "later", "later", "later", "later"])
+        result = session.collect(self.path, self.catalog, lambda _: next(answers), lambda _: None)
+        self.assertFalse(result["interrupted"])
+        self.assertEqual(result["pending"], ["github", "overleaf", "orcid", "zotero", "zenodo"])
+        state = session.load(self.path, self.catalog)
+        self.assertEqual(state["github"]["identifier"]["value"], "student-name")
+        self.assertEqual(state["github"]["account"]["status"], "pending")
+
     def test_dry_run_never_prompts_or_writes(self):
         result = session.collect(self.path, self.catalog, lambda _: self.fail(), lambda _: self.fail(), dry_run=True)
         self.assertTrue(result["prompts"])
