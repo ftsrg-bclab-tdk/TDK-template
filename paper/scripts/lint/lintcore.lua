@@ -161,6 +161,8 @@ do
     end
     if body:match("\\chapter%*{Abstract}") then M.FILES.abstract = f end
     if body:find("\\label{aidecl}", 1, true) then M.FILES.aidecl = f end
+    if body:find("\\label{rezume}", 1, true) then M.FILES.rezume = f end
+    if body:find("\\label{contribution-statement}", 1, true) then M.FILES.results = f end
     if body:match("\\DeclareAcronym") or body:match("\\newabbreviation") or body:match("\\newacronym") or body:match("\\newglossaryentry") then M.FILES.glossary = f end
   end
 end
@@ -354,6 +356,12 @@ function M.setting(name)
     end
   end
   return value
+end
+-- the conference round, from \conferenceround in draft.tex: tdk (the faculty conference, also when
+-- unset) or otdk. draft.tex includes the Rezümé only for the OTDK, so a TDK paper's rules never see it
+function M.otdk() return M.setting("conferenceround") == "otdk" end
+if M.FILES.rezume and not M.otdk() then
+  for i = #M.CONTENT, 1, -1 do if M.CONTENT[i] == M.FILES.rezume then table.remove(M.CONTENT, i) end end
 end
 -- the phase the calendar has reached: the lifecycle's dates (guide, tab:lifecycle) in the year of
 -- today's date, or of LINT_DATE (YYYY-MM-DD) in the tests. From 30 October the paper is being
