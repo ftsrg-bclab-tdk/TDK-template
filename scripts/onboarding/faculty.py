@@ -78,7 +78,8 @@ PLACEHOLDERS = {
     "content/10-appendices.tex": {"d37a12cf5f3327116f40fcea522c9a04e9b9c74d13e5d6e8128409c8a7323209"},
     "bib/references.bib": {"aa367f4bb8122c640dfbcf888d5997e9921194240436d26d0e077879572fad21"},
     "include/macros.tex": {"fd2b1dfdec86191f8c6560a852672599103f67f6b630bb9880e5d9be02a743c0"},
-    "include/tdk-variables.tex": {"b2876ea6f4359eb40a4136dd23b60181a606afe44168caa17082587ceda4eeab"},
+    "include/tdk-variables.tex": {"b2876ea6f4359eb40a4136dd23b60181a606afe44168caa17082587ceda4eeab",
+                                  "961646d749e62f073dd9b8068259bec2ce4cc16813a2c15188708efdf3fd54ef"},
 }
 
 # Title-page metadata in draft.tex: the template's values, and the faculty's placeholder values,
@@ -370,7 +371,7 @@ def plan(source, paper, labels=None, accept=False):
             handled.add(path)
             if path.startswith("include/titlepage") and path != "include/titlepage-tdk.tex":
                 report["notes"].append("The faculty paper uses " + path + "; draft.tex keeps the TDK title page (include/titlepage-tdk). "
-                                       "For the OTDK, switch the \\include in draft.tex.")
+                                       "For the OTDK, set \\conferenceround in draft.tex to otdk.")
             if path == "include/declaration.tex":
                 report["notes"].append("Not imported: the thesis declaration (include/declaration.tex). The TDK has none; "
                                        "the AI declaration is content/09-ai-declaration.tex.")

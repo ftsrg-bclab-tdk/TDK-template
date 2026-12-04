@@ -39,7 +39,7 @@ rule("frame", "source", "check", "always", "the template's frame is still there:
   local last, want = -1, -1
   for _, f in ipairs(CONTENT) do
     -- a figure or table body \input from figures/ or tables/ is part of a chapter, not one of its files
-    if f ~= C.FILES.glossary and f ~= "content/contribution-statement.tex" and not f:match("^figures/") and not f:match("^tables/") then
+    if f ~= C.FILES.glossary and f ~= "content/contribution-statement.tex" and f ~= "content/rezume.tex" and not f:match("^figures/") and not f:match("^tables/") then
       local nn = f:match("([^/]+)%.tex$"):match("^(%d%d)%-")
       if not nn then
         warn(f, nil, "content files are named NN-name.tex in reading order, " .. string.format("%02d", last + 1) .. "-<name>.tex here", renumber_fix(f, want + 1))
@@ -339,7 +339,9 @@ end)
 
 rule("orphans", "source", "advice", "always", "every .tex file of the paper is included: a file draft.tex never reaches is text no reader sees", function()
   local reached = {}
+  -- C.REACHED as well: an OTDK-only file, such as the Rezümé, is included even when a TDK paper's rules do not read it
   for _, f in ipairs(CONTENT) do reached[f] = true end
+  for _, f in ipairs(C.REACHED) do reached[f] = true end
   local skip = { include = true, guide = true, scripts = true, docs = true, ["svg-inkscape"] = true }
   local function walk(dir)
     for e in lfs.dir(dir) do
@@ -1768,6 +1770,76 @@ rule("aidecl", "source", "check", "submit", "the AI declaration is filled in: ex
       end
     end
   end
+end)
+
+-- the OTDK's cover, title page and declarations, from the 38th OTDK Informatics section's annex 1
+-- (points 3 and 5); the guide's OTDK section (guide:tdk:otdk) explains them. Characters are counted
+-- with spaces, from the source with comments, notes, commands, math and run-in headings removed;
+-- the OTDT system counts the pasted text, so the guide asks for a margin at either limit
+local function otdk_chars(text)
+  local t = C.prose(text):gsub("[{}]", ""):gsub("~", " "):gsub("%-%-%-?", "-"):gsub("%s+", " ")
+  return utf8.len(C.trim(t)) or #t
+end
+-- a declaration's parts: the text under each \paragraph heading, with the line of the heading
+local function otdk_parts(f)
+  local parts = {}
+  for n, l in ipairs(C.prose_lines(f)) do
+    local s, e = l:find("\\paragraph%*?%s*%b{}")
+    if s then
+      parts[#parts + 1] = { line = n, head = C.trim(C.prose(l:sub(s, e)):gsub("[{}]", "")), text = l:sub(e + 1) }
+    elseif #parts > 0 then
+      parts[#parts].text = parts[#parts].text .. "\n" .. l
+    end
+  end
+  return parts
+end
+
+rule("otdk", "source", "check", "always", "for the OTDK, when \\conferenceround is otdk: the Rezümé has four parts of at least 200 characters and 800-2500 in all, the Eredménynyilatkozat 2000-4000 characters, and the title page each author's year, each advisor's position and the date of the nominating TDK conference", function()
+  if not C.otdk() then C.skip("a TDK paper (\\conferenceround in draft.tex is not otdk)"); return end
+  local counts = {}
+  local f = C.FILES.rezume
+  if not f then fail("draft.tex", nil, "no Rezümé: the OTDK requires one in the appendix", "copy content/rezume.tex from the template; draft.tex includes it when \\conferenceround is otdk")
+  else
+    local parts, total, gaps = otdk_parts(f), 0, false
+    if #parts ~= 4 then fail(f, nil, string.format("the Rezümé has %d parts under \\paragraph headings, the call asks for four", #parts), "the research's motivation, the methods, your own results and the main conclusions, each under its \\paragraph") end
+    for _, p in ipairs(parts) do
+      if p.text:find("\\tbd") then gaps = true; fail(f, p.line, "the Rezümé's part \"" .. p.head .. "\" is still a \\tbd gap")
+      else
+        local n = otdk_chars(p.text)
+        total = total + n
+        if n < 200 then fail(f, p.line, string.format("the Rezümé's part \"%s\" has %d characters, the call asks for at least 200", p.head, n)) end
+      end
+    end
+    if not gaps and (total < 800 or total > 2500) then fail(f, nil, string.format("the Rezümé has %d characters, the call asks for 800-2500", total)) end
+    counts[#counts + 1] = "rezume=" .. total
+  end
+  local r = C.FILES.results
+  if not r then fail(nil, nil, "no Eredménynyilatkozat (\\label{contribution-statement}): the OTDK requires one in the appendix")
+  else
+    local text, gaps = "", false
+    for _, p in ipairs(otdk_parts(r)) do text = text .. "\n" .. p.text; if p.text:find("\\tbd") then gaps = true end end
+    if #otdk_parts(r) == 0 then
+      local body = table.concat(C.prose_lines(r), "\n"):gsub("\\chapter%*?%s*%b{}", ""):gsub("\\addcontentsline%b{}%b{}%b{}", "")
+      text, gaps = body, body:find("\\tbd") ~= nil
+    end
+    local n = otdk_chars(text)
+    if gaps then fail(r, nil, "the Eredménynyilatkozat still has \\tbd gaps")
+    elseif n < 2000 or n > 4000 then fail(r, nil, string.format("the Eredménynyilatkozat has %d characters, the call asks for 2000-4000", n)) end
+    counts[#counts + 1] = "results=" .. n
+  end
+  local tv = C.readfile("include/tdk-variables.tex") or ""
+  local th = C.readfile("draft.tex") or ""
+  local function var(text, name) local v = C.strip_comment(text):match("\\newcommand{\\" .. name .. "}{([^}\n]*)}"); return v and C.trim(v) end
+  local function need(name, what)
+    local v = var(tv, name)
+    if not v or v == "" or v:match("TODO") or v:match("\\tbd") then fail("include/tdk-variables.tex", nil, "\\" .. name .. " (" .. what .. ") is not set; the OTDK title page prints it") end
+  end
+  need("tdkkonferenciadatum", "the date of the nominating TDK conference")
+  need("tdkevfolyamA", "the first author's year")
+  need("tdkkonzulensbeosztasA", "the first advisor's position")
+  if (var(tv, "tdkszerzoB") or "") ~= "" then need("tdkevfolyamB", "the second author's year") end
+  if (var(th, "vikkonzulensBVezeteknev") or "") ~= "" then need("tdkkonzulensbeosztasB", "the second advisor's position") end
+  return table.concat(counts, " ")
 end)
 
 rule("titlepage", "source", "check", "submit", "the title page variables are filled in: title, author, year, the second author where there is one", function()
