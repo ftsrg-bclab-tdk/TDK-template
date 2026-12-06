@@ -9,15 +9,30 @@ outside tracked source.
 The inherited `justfile` supplies recipe names for build, test, evaluation,
 robustness, reproduction and demos. Those research recipes are unconfigured and
 exit with an error until replaced. `just hygiene` checks this component's source
-and imported history. The old workflows in `code/.github/workflows/` are retained
-source, not active GitHub workflows.
+and imported history.
 
 ## Project checks
 
-Root `project.json` leaves code checks disabled. Enable them once `tests/` holds
-real tests. `scripts/run_tests.py` runs the `unittest` suite under `tests/` and
-writes a `component-result/v1` report, the same structured result the proof and
-benchmark adapters write. From this directory:
+Root `project.json` declares this component's checks and leaves them disabled.
+Root CI runs them once `components.code.enabled` is `true`:
+
+- The `ordinary` profile runs on pull requests and default-branch pushes:
+  `just build`, the test suite, `just reproduce --smoke` and `scripts/hygiene.py`.
+- The `full` profile runs only when you start the *Project checks* workflow by
+  hand with mode `full`: the test suite, `just evaluate`, `just benchmark` and
+  `just robustness`.
+
+The inherited recipes exit with an error, so implement them and add real tests to
+`tests/` before you enable the component. When a check does not apply, delete it
+from the profile instead of leaving a recipe that fails. For example, when your
+measurements live in root `benchmark/`, delete `benchmark` from the `full`
+profile. Every profile must keep the `tests` check. Each check stops after 600
+seconds and the hosted CI job after 45 minutes; run longer measurements on
+declared hardware as `benchmark/RUNBOOK.md` describes.
+
+`scripts/run_tests.py` runs the `unittest` suite under `tests/` and writes a
+`component-result/v1` report, the same structured result the proof and benchmark
+adapters write. From this directory:
 
 ```sh
 python3 scripts/run_tests.py --output results/tests.json
@@ -26,21 +41,10 @@ python3 scripts/run_tests.py --output results/tests.json
 Test modules import project code relative to `code/`, for example
 `from src.parser import parse`. Failures, errors and import errors make the
 outcome `violated`. A suite that runs nothing reports `unknown`, which cannot pass
-a check. The output path must be new. To select the suite, set
-`components.code.enabled` to `true` and its `profiles` to:
+a check. The output path must be new.
 
-```json
-{
-  "ordinary": [{
-    "name": "tests", "kind": "tests",
-    "argv": ["python3", "scripts/run_tests.py", "--output", "results/tests.json"],
-    "timeout": 600, "outputs": ["results/tests.json"], "result_file": "results/tests.json"
-  }]
-}
-```
-
-When a suite uses another framework, keep the profile and replace the runner with
-one that writes the same `tests` counts. `project.py check` refuses to run over
+When a suite uses another framework, keep the `tests` check and replace the runner
+with one that writes the same `tests` counts. `project.py check` refuses to run over
 earlier results. To rerun it locally, pass `--clean`, which deletes this profile's
 declared outputs first, or delete `results/` yourself. Each rerun also needs a new
 `--report-dir`, or the previous `.project/checks/` removed.
@@ -69,8 +73,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/code/out:/out" tdk-code-dev 
 
 Document the paper's result-to-command mapping here once it exists, including
 limits, special hardware and nondeterminism. Add DOI/citation links only after
-publication is verified. The root selective-release tooling selects research
-packages; the nested legacy release workflow is not the publication interface.
+publication is verified. Root `release-prepare.yml` and `publication.yml` select
+and publish research packages. No workflow publishes this component's container
+image.
 
 ## License
 

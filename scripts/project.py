@@ -236,7 +236,7 @@ def check(root, config, config_digest, plan, output, runtime=None, config_path="
             if any(report["components"][d]["gate_outcome"] != "pass" for d in component["depends_on"] if plan["components"][d]["selected"]):
                 result.update(outcome="unknown", reason="dependency did not pass")
                 continue
-            mode = plan["profile"] or (plan["mode"] if (plan["mode"] == "submit" and name == "paper" or plan["mode"] == "full" and name == "benchmark") else "ordinary")
+            mode = plan["profile"] or (plan["mode"] if (plan["mode"] == "submit" and name == "paper" or plan["mode"] == "full" and (name == "benchmark" or "full" in component["profiles"])) else "ordinary")
             component_output = output / name
             component_output.mkdir()
             try:

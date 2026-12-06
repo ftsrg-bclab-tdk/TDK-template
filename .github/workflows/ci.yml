@@ -12,7 +12,7 @@ on:
         options: [all, paper, code, proof, benchmark, scratch, presentation]
         default: all
       mode:
-        description: Ordinary, strict paper submission, or full benchmark
+        description: Ordinary, strict paper submission, or full research profiles
         type: choice
         options: [ordinary, submit, full]
         default: ordinary

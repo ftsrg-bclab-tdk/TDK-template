@@ -2,9 +2,7 @@
 
 Keep the project repository private. Publication selects reviewed artifacts through the root
 [release preparation and publication tools](../../scripts/release/README.md).
-The nested workflows in `code/.github/workflows/` are retained history, not active monorepo
-automation. Creating `PUBLISHING.md` does not enable a workflow, and `hygiene.py --publish`
-is retired.
+Creating `PUBLISHING.md` does not enable a workflow, and `hygiene.py --publish` is retired.
 
 Save project-specific review notes in `code/PUBLISHING.md` if useful, and exclude them from
 the selected archive. This checklist records human review; it is not a publication credential
