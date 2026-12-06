@@ -20,6 +20,9 @@ edits. A whole mixed file must never be copied merely to preserve a helper chang
 Project research, scratch text, publication journals, account state and unknown
 paths are excluded from automatic proposals. The classifier emits path decisions,
 not private file contents. Held changes stay in their authorized project context.
+In the canonical template, `scripts/ci/template.py source` runs
+`scripts/maintenance/ownership.py` and fails when a tracked file is unclassified,
+so every template path reaches the policy before it reaches student projects.
 
 Weekly and manual runs automatically open eligible upstream PRs after ownership,
 privacy, conflict and retry checks. They do not wait for a separate approval of the

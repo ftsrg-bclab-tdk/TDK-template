@@ -37,6 +37,7 @@ def main():
                       "code/scripts/tests","scratch/scripts/tests"):
             run([sys.executable,"-m","unittest","discover","-s",suite,"-v"])
         run([sys.executable, "proof/acceptance.py"])
+        run([sys.executable, "scripts/maintenance/ownership.py"])
     elif mode == "paper":
         paper = root/"paper"
         if not (paper/"draft.pdf").is_file() or not (paper/"final.pdf").is_file():
