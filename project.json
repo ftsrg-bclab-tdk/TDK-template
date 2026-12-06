@@ -137,16 +137,6 @@
             ],
             "timeout": 600,
             "outputs": []
-          },
-          {
-            "name": "hygiene",
-            "kind": "command",
-            "argv": [
-              "python3",
-              "scripts/hygiene.py"
-            ],
-            "timeout": 600,
-            "outputs": []
           }
         ],
         "full": [
@@ -171,16 +161,6 @@
             "argv": [
               "just",
               "evaluate"
-            ],
-            "timeout": 600,
-            "outputs": []
-          },
-          {
-            "name": "benchmark",
-            "kind": "command",
-            "argv": [
-              "just",
-              "benchmark"
             ],
             "timeout": 600,
             "outputs": []

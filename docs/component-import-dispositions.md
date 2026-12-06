@@ -20,10 +20,11 @@ The retained MIT license is attributed to Martin Farkas, the author recorded on 
 that introduced it. The license terms were not changed. The code hygiene tool now reads and scans
 only the `code/` component when run from the monorepo. It also scans the original source history
 at root paths using the imported tip recorded in `code/scripts/source-history.txt`. Its original
-nested workflows were removed: their build, test, smoke, hygiene, evaluation, benchmark and
-robustness steps are now the code component's `ordinary` and `full` profiles in `project.json`,
-and the demo and container-release workflows were dropped. Code checks remain disabled until
-their real checks are ready. The standalone README now describes that boundary.
+nested workflows were removed: their build, test, smoke, evaluation and robustness steps are now
+the code component's `ordinary` and `full` profiles in `project.json`, hygiene runs in the root
+`hygiene` workflow, and the benchmark, demo and container-release workflows were dropped. Code
+checks remain disabled until their real checks are ready. The standalone README now describes that
+boundary.
 
 ## Scratch component
 

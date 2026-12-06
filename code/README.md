@@ -17,16 +17,15 @@ Root `project.json` declares this component's checks and leaves them disabled.
 Root CI runs them once `components.code.enabled` is `true`:
 
 - The `ordinary` profile runs on pull requests and default-branch pushes:
-  `just build`, the test suite, `just reproduce --smoke` and `scripts/hygiene.py`.
+  `just build`, the test suite and `just reproduce --smoke`. The root `hygiene`
+  workflow runs `scripts/hygiene.py` on every push whether or not the component is enabled.
 - The `full` profile runs only when you start the *Project checks* workflow by
-  hand with mode `full`: the test suite, `just evaluate`, `just benchmark` and
-  `just robustness`.
+  hand with mode `full`: the test suite, `just evaluate` and `just robustness`.
+  Performance measurements belong to root `benchmark/`, not to this component.
 
 The inherited recipes exit with an error, so implement them and add real tests to
 `tests/` before you enable the component. When a check does not apply, delete it
-from the profile instead of leaving a recipe that fails. For example, when your
-measurements live in root `benchmark/`, delete `benchmark` from the `full`
-profile. Every profile must keep the `tests` check. Each check stops after 600
+from the profile instead of leaving a recipe that fails. Every profile must keep the `tests` check. Each check stops after 600
 seconds and the hosted CI job after 45 minutes; run longer measurements on
 declared hardware as `benchmark/RUNBOOK.md` describes.
 
