@@ -279,6 +279,7 @@
     "registry",
     "publication-state",
     "work",
-    "retirement-archives"
+    "retirement-archives",
+    ".gitleaksignore"
   ]
 }
