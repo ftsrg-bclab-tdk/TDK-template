@@ -25,7 +25,6 @@
     ".github/workflows/publication.yml",
     ".github/workflows/references.yml",
     ".github/workflows/release-prepare.yml",
-    ".github/workflows/runner-kit.yml",
     "AGENTS.md",
     "CLAUDE.md",
     "LICENSES/CC-BY-4.0.txt",
@@ -294,6 +293,10 @@
     "registry",
     "publication-state",
     "work",
-    "retirement-archives"
+    "retirement-archives",
+    "infra",
+    ".github/actionlint.yaml",
+    ".github/workflows/bme-acceptance.yml",
+    ".github/workflows/runner-kit.yml"
   ]
 }

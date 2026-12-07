@@ -37,7 +37,8 @@ No shared host Docker socket is mounted into student jobs. The current persisten
 BME runner has no supported container route; its owner must supply an independently
 validated execution contract. This module changes neither runner routing nor host
 installation. Clean-clone Docker execution, paper/review/maintainer checks and latest-resolved
-presentation rendering have passed; measured evidence is in docs/ci-design.md.
+presentation rendering have passed; measured evidence is in the
+[CI design record](https://github.com/ftsrg-bclab-tdk/TDK-template/blob/0a3e526ed78735be85a1f58e199ac0201d5270b7/docs/ci-design.md).
 Live GitHub transport and native Overleaf sync remain separate pilots.
 
 ```sh

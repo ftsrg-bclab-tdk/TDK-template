@@ -88,7 +88,7 @@ def check_repository(root):
                          'template_files if template updates replace it, mixed_files if students also edit it, '
                          'generated_files if template tooling regenerates it, or cover it with a '
                          'project_roots (student-owned) or excluded_roots (never proposed) entry. '
-                         'See docs/template-maintenance.md.')
+                         'See docs/template/template-maintenance.md in tdk-maintenance.')
     print(f'Ownership covers all {len(tracked)} tracked files', flush=True)
 
 
