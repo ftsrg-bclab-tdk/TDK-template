@@ -77,8 +77,12 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Cyclic"):
             self.load()
 
-    def test_enabled_empty_and_placeholder_checks_fail(self):
+    def test_shipped_code_profiles_validate_when_enabled(self):
         self.config["components"]["code"]["enabled"] = True
+        self.load()
+
+    def test_enabled_empty_and_placeholder_checks_fail(self):
+        self.config["components"]["code"].update(enabled=True, profiles={})
         with self.assertRaisesRegex(ValueError, "nonempty"):
             self.load()
         self.config["components"]["code"]["enabled"] = False

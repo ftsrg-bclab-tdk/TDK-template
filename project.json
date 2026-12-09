@@ -100,7 +100,83 @@
         "code/*"
       ],
       "depends_on": [],
-      "profiles": {}
+      "profiles": {
+        "ordinary": [
+          {
+            "name": "build",
+            "kind": "build",
+            "argv": [
+              "just",
+              "build"
+            ],
+            "timeout": 600,
+            "outputs": []
+          },
+          {
+            "name": "tests",
+            "kind": "tests",
+            "argv": [
+              "python3",
+              "scripts/run_tests.py",
+              "--output",
+              "results/tests.json"
+            ],
+            "timeout": 600,
+            "outputs": [
+              "results/tests.json"
+            ],
+            "result_file": "results/tests.json"
+          },
+          {
+            "name": "smoke",
+            "kind": "command",
+            "argv": [
+              "just",
+              "reproduce",
+              "--smoke"
+            ],
+            "timeout": 600,
+            "outputs": []
+          }
+        ],
+        "full": [
+          {
+            "name": "tests",
+            "kind": "tests",
+            "argv": [
+              "python3",
+              "scripts/run_tests.py",
+              "--output",
+              "results/tests.json"
+            ],
+            "timeout": 600,
+            "outputs": [
+              "results/tests.json"
+            ],
+            "result_file": "results/tests.json"
+          },
+          {
+            "name": "evaluate",
+            "kind": "command",
+            "argv": [
+              "just",
+              "evaluate"
+            ],
+            "timeout": 600,
+            "outputs": []
+          },
+          {
+            "name": "robustness",
+            "kind": "command",
+            "argv": [
+              "just",
+              "robustness"
+            ],
+            "timeout": 600,
+            "outputs": []
+          }
+        ]
+      }
     },
     "proof": {
       "enabled": false,

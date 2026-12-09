@@ -1,7 +1,8 @@
 # The demonstration
 
-Recorded programmatically, never by hand, so it is reproducible, it cannot drift from the code,
-and CI publishes a fresh recording on every push (`.github/workflows/demo.yml`).
+Recorded programmatically, never by hand, so it is reproducible and cannot drift from the code.
+No CI check records it; to record it on every push, add `just demo` to the code component's
+`ordinary` profile in the root `project.json`.
 
 - A web UI: a Playwright script in `demo/web/` that drives the real flow, with captions drawn
   into the recording at each step (what the viewer should notice, not what is being clicked),

@@ -239,6 +239,21 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Report directory already exists.*--report-dir"):
             self.check_code("first", clean=True)
 
+    def test_full_mode_selects_full_profile_only_where_declared(self):
+        self.enable_code_runner()
+        self.args.mode = "full"
+        self.assertEqual(self.check_code("fallback")["components"]["code"]["profile"], "ordinary")
+        code = self.config["components"]["code"]
+        code["profiles"]["full"] = [dict(code["profiles"]["ordinary"][0], name="full-tests",
+                                         argv=[sys.executable, "scripts/run_tests.py", "--output", "results/full.json"],
+                                         outputs=["results/full.json"], result_file="results/full.json")]
+        (self.root / "project.json").write_text(json.dumps(self.config))
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.email=test@example.com", "-c", "user.name=Fixture",
+                        "commit", "-qam", "add full profile"], check=True)
+        full = self.check_code("full")["components"]["code"]
+        self.assertEqual(full["profile"], "full")
+        self.assertEqual([c["name"] for c in full["checks"]], ["full-tests"])
+
     def test_failing_code_test_fails_gate(self):
         self.enable_code_runner("        self.assertTrue(False)\n")
         result = self.check_code("failing")["components"]["code"]
