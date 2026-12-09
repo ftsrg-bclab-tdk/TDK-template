@@ -43,6 +43,15 @@ class OwnershipTests(unittest.TestCase):
         changed=json.loads(self.raw); changed['template_files'].append('registry/secret')
         with self.assertRaises(ValueError): ownership.load_policy(json.dumps(changed))
 
+    def test_tracked_file_outside_every_class_is_reported(self):
+        paths=['scripts/setup.py','paper/content/01-introduction.tex','docs/new-design.md']
+        self.assertEqual(ownership.unclassified(self.policy,paths),['docs/new-design.md'])
+
+    def test_fully_classified_tracked_files_pass(self):
+        paths=['scripts/setup.py','paper/guide/essentials.tex','paper/draft.tex',
+               'paper/bib/zotero.bib','registry/zenodo.json']
+        self.assertEqual(ownership.unclassified(self.policy,paths),[])
+
     def test_identity_changes_fail(self):
         changed=json.loads(self.raw); changed['template_repository_id']+=1
         with self.assertRaises(ValueError): ownership.upstream_decision(self.policy,changed,'scripts/setup.py')

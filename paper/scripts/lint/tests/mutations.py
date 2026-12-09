@@ -233,6 +233,9 @@ def tdk_entry(year, venue="Tudom{\\'a}nyos Di{\\'a}kk{\\\"o}ri Konferencia, BME 
                 append(BG, f"The model is the one of~\\cite{{student{year}companion}}."))
 
 
+OTDK = sub("draft.tex", "\\newcommand{\\conferenceround}{tdk}", "\\newcommand{\\conferenceround}{otdk}")
+
+
 MUTATIONS = [
     # (name, rule, edit, text the rule must print)
     ("gap matrix rows short", "essentials", both(filled_gap, drop_line("content/06-related-work.tex", "\\ref{req:third}  & Auditable")), "req:third has no row in the gap matrix"),
@@ -589,6 +592,13 @@ MUTATIONS = [
     ("--phase is taken as given whatever the date", "markers", append(BG, "Proving takes \\tbd{the proving time}."), "!is still here", {"args": "--doc final --phase plan", "env": {"LINT_DATE": "2026-10-31"}}),
     ("a phase with spaces around it is the phase", "markers", both(append(BG, "Proving takes \\tbd{the proving time}."), sub("draft.tex", "\\newcommand{\\lintphase}{plan}", "\\newcommand{\\lintphase}{ submit }")), "is still here", {"args": "--doc final"}),
     ("a phase with spaces around it keeps the frame", "frame", sub("draft.tex", "\\newcommand{\\lintphase}{plan}", "\\newcommand{\\lintphase}{ draft }"), "!no \\lintphase", {"args": "--doc final"}),
+    # the OTDK: \conferenceround otdk adds the Rezümé to what the rules read, and the otdk rule counts the call's limits
+    ("a TDK paper skips the OTDK rule", "otdk", lambda d: None, "!FAIL"),
+    ("a TDK paper's rules do not read the Rezümé", "markers", lambda d: None, "!content/rezume.tex"),
+    ("an OTDK paper's rules read the Rezümé", "markers", OTDK, "content/rezume.tex:"),
+    ("an OTDK paper with the template's Rezümé", "otdk", OTDK, "is still a \\tbd gap"),
+    ("a short part of the Rezümé", "otdk", both(OTDK, replace_line("content/rezume.tex", "\\tbd{Milyen tudományos", "A dolgozat egy rövid kérdést vizsgál.")), "has 37 characters, the call asks for at least 200"),
+    ("the OTDK title page without the conference date", "otdk", both(OTDK, sub("include/tdk-variables.tex", "{18 November 2026}", "{}")), "\\tdkkonferenciadatum (the date of the nominating TDK conference) is not set"),
 ]
 
 
