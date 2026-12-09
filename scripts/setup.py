@@ -240,7 +240,8 @@ def import_faculty(root, args):
         if not separator or not source or not role:
             raise ValueError("--label takes SOURCE=ROLE, such as content/intro.tex=intro")
         labels[PurePosixPath(source).as_posix()] = role
-    report = faculty.plan(Path(args.import_faculty).resolve(), main_file.parent, labels, args.accept_suggestions)
+    report = faculty.plan(Path(args.import_faculty).resolve(), main_file.parent, labels, args.accept_suggestions,
+                          args.accept_english)
     print(faculty.render(report, args.dry_run), end="")
     if report["conflicts"]:
         return 1
@@ -279,6 +280,8 @@ def main(argv=None):
     parser.add_argument("--label", action="append", default=[], metavar="SOURCE=ROLE",
                         help="With --import-faculty: confirm a chapter's role (intro, background, approach, implementation, evaluation, related, conclusion) or refuse a suggestion (none)")
     parser.add_argument("--accept-suggestions", action="store_true", help="With --import-faculty: add every suggested label, \\printlists and preamble definition")
+    parser.add_argument("--accept-english", action="store_true",
+                        help="With --import-faculty: import a Hungarian paper as English (this template builds English papers only)")
     args = parser.parse_args(argv)
     if sys.version_info < (3, 11):
         parser.error("Python 3.11+ is required; install a supported Python before setup")
@@ -292,8 +295,8 @@ def main(argv=None):
         parser.error("--paper-source requires --init-config ORG/REPO")
     if args.import_faculty and args.role != "student":
         parser.error("--import-faculty is a student command")
-    if (args.label or args.accept_suggestions) and not args.import_faculty:
-        parser.error("--label and --accept-suggestions go with --import-faculty")
+    if (args.label or args.accept_suggestions or args.accept_english) and not args.import_faculty:
+        parser.error("--label, --accept-suggestions and --accept-english go with --import-faculty")
     try:
         exit_code = 0
         root = Path(git(Path(args.root).resolve(), "rev-parse", "--show-toplevel")).resolve()
