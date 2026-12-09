@@ -35,6 +35,8 @@ final.pdf
 __pycache__/
 # Private resumable onboarding state; shared project.json contains no accounts.
 /.onboarding/
+# Editor workspace written by `scripts/setup.py student --workspace`; each checkout keeps its own.
+/tdk.code-workspace
 
 paper-draft.pdf
 paper-final.pdf

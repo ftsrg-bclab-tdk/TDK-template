@@ -222,10 +222,20 @@ def bootstrap_report(runner=run, smoke=False):
 def ask(prompt):
     print(prompt["service"] + ": " + prompt["text"])
     print("Sign up: " + prompt["signup_url"] + "\nProfile: " + prompt["profile_url"])
-    value = input("Confirm [yes/no/edit]: " if prompt["field"] == "account_attested" else "Identifier (no passwords or tokens): ")
+    value = input("Confirm [yes/no/edit/later]: " if prompt["field"] == "account_attested" else "Identifier (no passwords or tokens; later to skip): ")
     if prompt["field"] == "account_attested":
-        return "edit" if value.strip().lower() == "edit" else {"yes": True, "y": True, "no": False, "n": False}.get(value.strip().lower())
+        answer = value.strip().lower()
+        return answer if answer in ("edit", "later") else {"yes": True, "y": True, "no": False, "n": False}.get(answer)
     return value
+
+
+def account_event(event):
+    if event["event"] == "saved":
+        print("Saved " + event["service"])
+    elif event["event"] == "deferred":
+        print("Left " + event["service"] + " pending for later")
+    else:
+        print("Invalid answer; try again, or answer later to leave this account pending.")
 
 
 def import_faculty(root, args):
@@ -404,8 +414,12 @@ def main(argv=None):
                     atomic_json(local / "component-checks.json", receipt)
                     print(json.dumps(receipt, indent=2))
             if args.role == "student" and not args.skip_accounts:
-                outcome = session.collect(local / "accounts.json", catalog, ask,
-                    lambda event: print("Saved " + event["service"] if event["event"] == "saved" else "Invalid answer; try again."), dry_run=args.dry_run)
+                outcome = session.collect(local / "accounts.json", catalog, ask, account_event, dry_run=args.dry_run)
+                if not args.dry_run and outcome["pending"]:
+                    print("Accounts pending: " + ", ".join(outcome["pending"]) + "; rerun `python3 scripts/setup.py student` to finish them.")
+                if not args.dry_run and outcome["interrupted"]:
+                    print("Account setup stopped before every account was answered.", file=sys.stderr)
+                    exit_code = 1
                 if args.dry_run:
                     for prompt in outcome["prompts"]:
                         print(prompt["service"] + ": " + prompt["text"] + "\n" + prompt["signup_url"] + "\n" + prompt["profile_url"])

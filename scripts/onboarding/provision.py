@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import json
 import re
 import subprocess
+import time
 
 from ci.config import validate_project
 from readme.badges import invalidated
@@ -19,6 +20,14 @@ def identity(value):
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", value):
         raise ValueError("Expected organization/repository identity")
     return value
+
+
+class GithubError(ValueError):
+    """A non-success HTTP status; the status lets callers retry only what is safe to retry."""
+
+    def __init__(self, code):
+        super().__init__("GitHub request failed (HTTP " + str(code) + "); state not advanced")
+        self.code = code
 
 
 class Gh:
@@ -43,8 +52,56 @@ class Gh:
         except json.JSONDecodeError:
             raise ValueError("GitHub returned an unreadable response") from None
         if code not in (200, 201, 204, 404):
-            raise ValueError("GitHub request failed (HTTP " + str(code) + "); state not advanced")
+            raise GithubError(code)
         return code, value
+
+
+class Settling:
+    """Retries HTTP 409 while a freshly generated repository settles.
+
+    GitHub answers 409 for a short while after template generation. Only requests
+    after generation go through this wrapper; the generation POST itself is never retried.
+    """
+
+    DELAYS = (1, 2, 4, 8)
+
+    def __init__(self, remote):
+        self.remote = remote
+
+    def request(self, method, endpoint, body=None):
+        for delay in self.DELAYS:
+            try:
+                return self.remote.request(method, endpoint, body)
+            except GithubError as error:
+                if error.code != 409:
+                    raise
+            time.sleep(delay)
+        try:
+            return self.remote.request(method, endpoint, body)
+        except GithubError as error:
+            if error.code != 409:
+                raise
+            raise ValueError("GitHub still answers HTTP 409 after generation; wait a minute and rerun "
+                             "--provision-pilot (the saved receipt resumes without creating another repository)") from None
+
+
+def preflight(remote, owner, template):
+    """Read-only check of the organization settings provisioning depends on.
+
+    Reports every missing setting with its click path; it never changes a setting.
+    The organization 2FA requirement is UI-only: GitHub accepts the REST PATCH and ignores it.
+    """
+    problems = []
+    code, org = remote.request("GET", "orgs/" + owner)
+    if code != 200 or org.get("two_factor_requirement_enabled") is not True:
+        problems.append("Organization 2FA requirement is off or not visible to this account; set it in the web UI: "
+                        "organization " + owner + " -> Settings -> Authentication security -> Require two-factor authentication")
+    code, source = remote.request("GET", "repos/" + template)
+    if code != 200:
+        problems.append("Template repository " + template + " is not accessible to this account")
+    elif source.get("is_template") is not True:
+        problems.append("Template flag is off: " + template + " -> Settings -> General -> Template repository")
+    return problems, source
 
 
 def github_account(remote, expected_login=None):
@@ -167,18 +224,18 @@ def provision_pilot(remote, config, template, root, *, execute=False, prior=None
     validate_project(desired, root)
     if not execute:
         return {"status": "planned", "repository": repository, "template": template,
-                "role": "project", "actions": ["verify advisor identity, organization-required 2FA and owner role",
-                    "create private repository if absent", "initialize shared config as project", "read back and verify"]}
+                "role": "project", "actions": ["verify advisor identity and owner role",
+                    "preflight organization-required 2FA and the template flag",
+                    "create private repository if absent",
+                    "write project identity and both README status blocks in one commit",
+                    "enable immutable releases", "read back and verify"]}
     actor = github_account(remote)
     code, member = remote.request("GET", "orgs/" + owner + "/memberships/" + actor["login"])
     if code != 200 or member.get("state") != "active" or member.get("role") != "admin":
         raise ValueError("Repository creation requires verified active organization owner")
-    code, org = remote.request("GET", "orgs/" + owner)
-    if code != 200 or org.get("two_factor_requirement_enabled") is not True:
-        raise ValueError("Organization-required 2FA must be verified before provisioning")
-    code, source = remote.request("GET", "repos/" + template)
-    if code != 200 or source.get("is_template") is not True:
-        raise ValueError("Source must be an accessible GitHub template")
+    problems, source = preflight(remote, owner, template)
+    if problems:
+        raise ValueError("Provisioning preflight failed; nothing was changed:\n- " + "\n- ".join(problems))
     # Persist the immutable source before generation: GitHub generation has no ref
     # parameter, so the generated snapshot must independently match this tree.
     if prior:
@@ -228,13 +285,15 @@ def provision_pilot(remote, config, template, root, *, execute=False, prior=None
         # Only a verified org owner reaches this absence/create path.
         remote.request("POST", "repos/" + template + "/generate",
                        {"owner": owner, "name": name, "private": True, "include_all_branches": False})
-        code, target = remote.request("GET", "repos/" + repository)
+        code, target = Settling(remote).request("GET", "repos/" + repository)
     if (code != 200 or target.get("full_name", "").lower() != repository.lower()
             or target.get("private") is not True or target.get("archived")
             or target.get("owner", {}).get("login", "").lower() != owner.lower()
             or target.get("template_repository", {}).get("full_name", "").lower() != template.lower()):
         raise ValueError("Existing/generated repository conflicts with private owner/template requirements")
-    code, head = remote.request("GET", "repos/" + repository + "/commits/" + target.get("default_branch", "main"))
+    remote = Settling(remote)
+    branch = target.get("default_branch", "main")
+    code, head = remote.request("GET", "repos/" + repository + "/commits/" + branch)
     observed_tree = tree(remote, repository, head["sha"])
     mutable = {"project.json", "README.md", "paper/README.md"}
     if {k: v for k, v in expected_tree.items() if k not in mutable} != {k: v for k, v in observed_tree.items() if k not in mutable}:
@@ -242,12 +301,7 @@ def provision_pilot(remote, config, template, root, *, execute=False, prior=None
     for path in mutable:
         if path not in expected_tree or path not in observed_tree or expected_tree[path][0] != observed_tree[path][0]:
             raise ValueError("Generated mutable-file modes differ from baseline")
-    for path in ("README.md", "paper/README.md"):
-        original, replacement = readmes[path]
-        content, observed_text = read_content(remote, repository, path)
-        if observed_text not in (original, replacement):
-            raise ValueError("Remote README has independent edits")
-    # Preflight all mutable files before any update.
+    # Preflight all mutable files before the single initialization commit.
     endpoint = "repos/" + repository + "/contents/project.json"
     code, content = remote.request("GET", endpoint)
     if code != 200 or content.get("encoding") != "base64":
@@ -257,30 +311,50 @@ def provision_pilot(remote, config, template, root, *, execute=False, prior=None
     except (ValueError, KeyError):
         raise ValueError("Generated project config is unreadable") from None
     validate_project(observed, root)
+    writes = {}
     if observed != desired:
         # Only untouched template initialization or exact desired retry is allowed.
         if observed != source_config:
             raise ValueError("Remote project config has independent edits; refusing to overwrite")
-        remote.request("PUT", endpoint, {
-            "message": "Initialize private student project identity",
-            "sha": content["sha"],
-            "content": base64.b64encode((json.dumps(desired, indent=2) + "\n").encode()).decode(),
-        })
+        writes["project.json"] = json.dumps(desired, indent=2) + "\n"
     for path in ("README.md", "paper/README.md"):
         original, replacement = readmes[path]
         content, observed_text = read_content(remote, repository, path)
-        if observed_text == original and original != replacement:
-            remote.request("PUT", "repos/" + repository + "/contents/" + path, {
-                "message": "Invalidate inherited template status", "sha": content["sha"],
-                "content": base64.b64encode(replacement.encode()).decode()})
+        if observed_text not in (original, replacement):
+            raise ValueError("Remote README has independent edits")
+        if observed_text != replacement:
+            writes[path] = replacement
+    if writes:
+        # One commit for all three files: separate commits each start CI runs that
+        # later report "Producer is stale relative to default branch".
+        code, written_tree = remote.request("POST", "repos/" + repository + "/git/trees", {
+            "base_tree": head["commit"]["tree"]["sha"],
+            "tree": [{"path": path, "mode": observed_tree[path][0], "type": "blob", "content": text}
+                     for path, text in sorted(writes.items())]})
+        code, commit = remote.request("POST", "repos/" + repository + "/git/commits", {
+            "message": "Initialize private student project identity and status",
+            "tree": written_tree["sha"], "parents": [head["sha"]]})
+        # Fast-forward only: a concurrent push to the branch fails instead of being overwritten.
+        remote.request("PATCH", "repos/" + repository + "/git/refs/heads/" + branch,
+                       {"sha": commit["sha"], "force": False})
+    for path in ("README.md", "paper/README.md"):
         _, verified_text = read_content(remote, repository, path)
-        if verified_text != replacement:
+        if verified_text != readmes[path][1]:
             raise ValueError("README initialization was not verified; retry with saved receipt")
     code, verified = remote.request("GET", endpoint)
     if code != 200 or json.loads(base64.b64decode(verified["content"])) != desired:
         raise ValueError("Project configuration write was not verified; retry by observing current state")
+    # Zenodo releases need immutable releases; template generation does not copy the setting.
+    releases = "repos/" + repository + "/immutable-releases"
+    code, setting = remote.request("GET", releases)
+    if code != 200 or not isinstance(setting, dict) or setting.get("enabled") is not True:
+        remote.request("PUT", releases)
+        code, setting = remote.request("GET", releases)
+        if code != 200 or not isinstance(setting, dict) or setting.get("enabled") is not True:
+            raise ValueError("Immutable releases were not verified as enabled; rerun to observe current state")
     return {"status": "verified", "repository": repository, "repository_id": target["id"],
             "template_baseline_sha": baseline, "generation_tree_verified": True,
             "role": "project", "config_blob": verified["sha"], "actor": actor["login"],
+            "immutable_releases": True,
             "checked_at": datetime.now(timezone.utc).isoformat(), "template": template,
             "access": "pending_2fa_and_invitation", "method": "github_api_readback"}

@@ -147,13 +147,29 @@ class SetupTest(unittest.TestCase):
     def test_student_resume_without_echoing_identifier(self):
         with patch("builtins.input", side_effect=["private-person", EOFError()]):
             code, output = self.call("student")
-        self.assertEqual(code, 0, output)
+        # EOF before every account is answered is reported and is not success.
+        self.assertEqual(code, 1, output)
+        self.assertIn("Accounts pending: github, overleaf, orcid, zotero, zenodo", output)
         self.assertNotIn("private-person", output)
         with patch("builtins.input", side_effect=["yes", EOFError()]):
             code, output = self.call("student")
-        self.assertEqual(code, 0, output)
+        self.assertEqual(code, 1, output)
+        self.assertIn("Accounts pending: overleaf, orcid, zotero, zenodo", output)
         saved = json.loads((self.root / ".onboarding/accounts.json").read_text())
         self.assertEqual(saved["accounts"]["github"]["account"]["status"], "manual_attested")
+
+    def test_student_can_leave_accounts_for_later_and_finish_with_success(self):
+        answers = ["github-person", "yes", "later", "0000-0002-1825-0097", "later",
+                   "zotero-person", "yes", "later"]
+        with patch("builtins.input", side_effect=answers):
+            code, output = self.call("student")
+        self.assertEqual(code, 0, output)
+        self.assertIn("Left overleaf pending for later", output)
+        self.assertIn("Accounts pending: overleaf, orcid, zenodo", output)
+        saved = json.loads((self.root / ".onboarding/accounts.json").read_text())["accounts"]
+        self.assertIsNone(saved["zenodo"]["identifier"])
+        self.assertEqual(saved["orcid"]["account"]["status"], "pending")
+        self.assertEqual(saved["zotero"]["account"]["status"], "manual_attested")
 
     def test_metadata_preview_apply_idempotence_and_conflict(self):
         self.call("advisor", "--init-config", "org/project")

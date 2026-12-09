@@ -52,8 +52,23 @@ def save(path, catalog, state):
             os.unlink(temporary)
 
 
+def _later(answer):
+    # "later" is reserved: an account whose identifier is literally "later" cannot be entered here.
+    return isinstance(answer, str) and answer.strip().lower() == "later"
+
+
+def _outcome(catalog, state, interrupted):
+    status = accounts.status(catalog, state)
+    pending = [step["service"] for step in status["steps"] if step["next_action"] != "account_recorded"]
+    return {"interrupted": interrupted, "pending": pending, "status": status}
+
+
 def collect(path, catalog, ask, emit, *, dry_run=False):
     """ask(prompt) returns an answer; EOF/interrupt retains previous saved state.
+
+    Answering "later" leaves that account pending for this session and moves on;
+    the saved state keeps it pending, never attested. The result lists every
+    account still pending and whether input ended early.
 
     emit receives structured events without identifier values. Dry run never asks
     for answers or saves: it exposes the remaining structured prompt descriptors.
@@ -61,21 +76,24 @@ def collect(path, catalog, ask, emit, *, dry_run=False):
     state = load(path, catalog)
     if dry_run:
         return {"saved": False, "prompts": accounts.prompts(catalog, state)}
+    deferred = set()
     while True:
-        remaining = accounts.prompts(catalog, state)
+        remaining = [p for p in accounts.prompts(catalog, state) if p["service"] not in deferred]
         if not remaining:
-            return accounts.status(catalog, state)
+            return _outcome(catalog, state, False)
         prompt = remaining[0]
         try:
             answer = ask(prompt)
+            if prompt["field"] == "account_attested" and answer == "edit":
+                prompt = {**prompt, "field": "identifier", "text": "Enter the corrected identifier.",
+                          "kind": accounts.KINDS[prompt["service"]]}
+                answer = ask(prompt)
         except (EOFError, KeyboardInterrupt):
-            return {"interrupted": True, "status": accounts.status(catalog, state)}
-        if prompt["field"] == "account_attested" and answer == "edit":
-            try:
-                answer = ask({**prompt, "field": "identifier", "text": "Enter the corrected identifier.", "kind": accounts.KINDS[prompt["service"]]})
-            except (EOFError, KeyboardInterrupt):
-                return {"interrupted": True, "status": accounts.status(catalog, state)}
-            prompt = {**prompt, "field": "identifier"}
+            return _outcome(catalog, state, True)
+        if _later(answer):
+            deferred.add(prompt["service"])
+            emit({"event": "deferred", "service": prompt["service"]})
+            continue
         result = accounts.apply_answer(catalog, state, prompt["service"],
                                        prompt["field"], answer,
                                        checked_at=datetime.now(timezone.utc).isoformat())
@@ -86,4 +104,4 @@ def collect(path, catalog, ask, emit, *, dry_run=False):
         state = result["accounts"]
         emit({"event": "saved", "service": prompt["service"], "field": prompt["field"]})
         if prompt["field"] == "account_attested" and answer is False:
-            return {"interrupted": False, "status": accounts.status(catalog, state)}
+            return _outcome(catalog, state, False)
