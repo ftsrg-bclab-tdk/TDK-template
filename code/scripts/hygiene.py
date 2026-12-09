@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Publication hygiene: what must not reach a public repository or its Zenodo archive.
 
-Run by `just hygiene` in this component. In the standalone code repository, the `hygiene`
-workflow runs on every push. In the monorepo, root CI selects this component explicitly.
-Checks of the current tree fail the run. Checks of the history only warn, because history is not
-rewritten; `--strict` makes them fail too, as an optional local check.
+Run by `just hygiene` in this component, and by the root `hygiene` workflow
+(.github/workflows/hygiene.yml) on every push and pull request. Checks of the current tree fail
+the run. Checks of the history only warn, because history is not rewritten; `--strict` makes
+them fail too, as an optional local check.
 
-The legacy `--publish` gate is retired. Use the root selective-release preparation and manual
-publication workflows; the research repository remains private. See scripts/release/README.md
-at the repository root and this component's scripts/publishing-checklist.md.
+`--publish` only names the replacement and exits: publication goes through the root
+selective-release preparation and manual publication workflows (release-prepare.yml and
+publication.yml). See scripts/release/README.md at the repository root and this component's
+scripts/publishing-checklist.md.
 
-Secrets are gitleaks' job (see .github/workflows/hygiene.yml); this script covers the rest.
+Secrets are gitleaks' job, in the same root workflow over the whole history; this script covers
+the rest.
 """
 import argparse, datetime, functools, json, os, re, shutil, subprocess, sys, unicodedata
 from pathlib import Path

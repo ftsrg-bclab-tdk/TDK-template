@@ -1,0 +1,12 @@
+# gitleaks reads this file from the repository root: the default rules plus narrow allowlists.
+# Each allowlist names one rule, one path and the exact line shape it accepts, with the reason.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Onboarding step table: the step id \"access\" followed by a role string is prose, not a key"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^scripts/onboarding/workflow\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\("access", "advisor/student", "''']
