@@ -22,7 +22,9 @@ local function doc()
   if parsed then return parsed end
   if not C.have("pdftohtml") then return nil, "pdftohtml not installed" end
   if not C.exists(pdf()) then return nil, "no " .. pdf() .. " (pdf-file fails on it)" end
-  local xml = C.run(string.format("pdftohtml -xml -i -q -zoom 1 -stdout %q", pdf())) or ""
+  -- -nodrm: a PDF that forbids copying its text is read all the same, as pdftotext reads it;
+  -- pdftohtml would refuse it otherwise, and -q hides the refusal
+  local xml = C.run(string.format("pdftohtml -xml -i -q -nodrm -zoom 1 -stdout %q", pdf())) or ""
   local d = { pages = {}, fonts = {}, outline = {} }
   local page
   local depth = 0
@@ -51,14 +53,15 @@ local function body_font(d)
 end
 local function is_serif(fam)
   fam = fam:lower()
-  for _, p in ipairs({ "times", "termes", "nimbus", "libertin", "garamond", "palatino", "pagella", "charter", "minion", "cambria", "georgia", "stix", "crimson", "baskerville", "caslon", "lmroman", "cmr", "latin modern roman", "computer modern", "utopia", "erewhon", "source serif", "noto serif", "dejavu serif", "liberation serif", "gentium", "alegreya", "merriweather", "charis", "bookman", "century", "schola", "bonum", "newtx", "txfonts", "tex gyre termes" }) do
+  -- sfrm is cm-super's Computer Modern Roman, under the name T1 LaTeX embeds (its sans is sfss, not on this list)
+  for _, p in ipairs({ "times", "termes", "nimbus", "libertin", "garamond", "palatino", "pagella", "charter", "minion", "cambria", "georgia", "stix", "crimson", "baskerville", "caslon", "lmroman", "cmr", "sfrm", "latin modern roman", "computer modern", "utopia", "erewhon", "source serif", "noto serif", "dejavu serif", "liberation serif", "gentium", "alegreya", "merriweather", "charis", "bookman", "century", "schola", "bonum", "newtx", "txfonts", "tex gyre termes", "junicode" }) do
     if fam:find(p, 1, true) then return true end
   end
   return false
 end
 local function is_times(fam) fam = fam:lower(); return fam:find("times", 1, true) or fam:find("termes", 1, true) or fam:find("nimbus", 1, true) or fam:find("newtx", 1, true) or fam:find("liberation serif", 1, true) end
 
-rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (our safeguard, from the faculty's thesis guideline), with title and author metadata, all fonts embedded and none Type 3", function()
+rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (our safeguard, from the faculty's thesis guideline), with title and author metadata and every font that draws text embedded; a Type 3 font is a warning", function()
   if not C.exists(pdf()) then fail(nil, nil, "no " .. pdf() .. ": build first"); return end
   if not C.have("pdfinfo") then C.skip("pdfinfo not installed (poppler-utils)"); return end
   local info = C.run(string.format("pdfinfo %q", pdf())) or ""
@@ -73,14 +76,47 @@ rule("pdf-file", "pdf", "check", "polish", "the PDF exists, is A4, under 15 MB (
   if size > 15 * 1024 * 1024 then fail(nil, nil, string.format("PDF is %.1f MB; we allow 15 MB, the limit in the faculty's thesis guideline", size / 1048576))
   elseif size > 10 * 1024 * 1024 then warn(nil, nil, string.format("PDF is %.1f MB; we allow 15 MB, the limit in the faculty's thesis guideline", size / 1048576)) end
   local fonts = C.run(string.format("pdffonts %q", pdf())) or ""
-  local n = 0
-  for l in fonts:gmatch("[^\n]+") do
-    n = n + 1
-    if n > 2 then
-      local name, typ, emb = l:match("^(%S+)%s+(.-)%s+%S+%s+(%a+)%s+%a+%s+%a+%s+%d+")
-      if emb == "no" then fail(nil, nil, "font not embedded: " .. (name or l)) end
-      if typ and typ:match("Type 3") then fail(nil, nil, "Type 3 font (bitmap): " .. (name or l)) end
+  -- pdffonts lists every font a page or figure declares, pdftohtml only those that draw text: a
+  -- figure export (jsPDF) declares the base fonts and draws none of them. pdftohtml drops the
+  -- subset prefix (doc() does) and the style after a hyphen or comma, so the names are compared
+  -- without either, and without spaces. The key may only be coarse: fonts that share it all count
+  -- as drawn, so the check fails more, never less. Without pdftohtml, or when it read no page,
+  -- every font counts as drawn
+  local function base(name) return (name:gsub("^%u%u%u%u%u%u%+", ""):gsub("[-,].*$", ""):gsub("%s+", ""):lower()) end
+  local drawn
+  local d = doc()
+  if d and #d.pages > 0 then drawn = {}; for _, f in pairs(d.fonts) do drawn[base(f.family)] = true end end
+  -- the columns are those of the dashed line under the header. A name may hold spaces (Times New
+  -- Roman), and a name longer than its column pushes the rest of the line right; the columns after
+  -- the name have fixed widths, so they are counted from the line's end
+  local rows = {}
+  for l in fonts:gmatch("[^\n]+") do rows[#rows + 1] = l end
+  local dashes, cols = rows[2] or "", {}
+  for a, b in dashes:gmatch("()%-+()") do cols[#cols + 1] = { a, b - 1 } end
+  local function column(l, i)
+    local shift = #l - #dashes
+    if i == 1 then return C.trim(l:sub(1, cols[1][2] + shift)) end
+    return C.trim(l:sub(cols[i][1] + shift, cols[i][2] + shift))
+  end
+  local type3 = 0
+  local unembedded = {} -- one finding per name: pdffonts lists one line per font object, and each figure brings its own
+  for n = 3, #rows do
+    local l = rows[n]
+    local name, typ, emb
+    if #cols >= 4 then name, typ, emb = column(l, 1), column(l, 2), column(l, 4) end
+    if name == "" then name = nil end
+    if emb == "no" and (not drawn or not name or drawn[base(name)]) and not unembedded[name or l] then
+      unembedded[name or l] = true
+      fail(nil, nil, "font not embedded: " .. (name or l))
     end
+    if typ and typ:match("Type 3") then type3 = type3 + 1 end
+  end
+  -- a Type 3 font draws its glyphs as PDF procedures, and pdffonts names it [none]. In the
+  -- first-place papers they came from figure exports, were vector and printed without fault; a
+  -- Type 3 font can also be a bitmap, which prints blurred, so it is worth a look, not a failure
+  if type3 > 0 then
+    warn(nil, nil, string.format("%d Type 3 font%s, usually a figure's text exported as drawn glyphs: check that the figure prints sharp", type3, type3 == 1 and "" or "s"),
+      "to avoid them, export the figure with its text in embedded TrueType or Type 1 fonts: in Matplotlib, try pdf.fonttype: 42; from a diagram tool, a vector PDF with the fonts embedded")
   end
   local pages = tonumber(info:match("Pages:%s*(%d+)")) or 0
   return string.format("pages=%d size=%.1fMB", pages, size / 1048576)
@@ -145,11 +181,17 @@ rule("pdf-margins", "pdf", "check", "polish", "margins on every text page are wi
       local l, r, tp, b = 1e9, 0, 1e9, 0
       -- the text column's right edge: a draft's todonotes margin notes (\todo[noinline]) sit just right of it, in the margin. The final build and the submit phase have
       -- none, so there everything past the edge is text: the last run of a listing or an equation that overflows starts there too
-      local edge = 0; for _, t in ipairs(page.texts) do if t.font == bf.id then edge = math.max(edge, t.left + t.w) end end
+      local edge, lowest = 0, 0
+      for _, t in ipairs(page.texts) do
+        if t.font == bf.id then edge = math.max(edge, t.left + t.w) end
+        lowest = math.max(lowest, t.top)
+      end
       for _, t in ipairs(page.texts) do
         local f = d.fonts[t.font]
-        -- arabic or roman: the front matter (abstracts, contents) is numbered i, ii, ...
-        local pagenum = (t.text:match("^%s*%d+%s*$") or t.text:match("^%s*[ivxlcIVXLC]+%s*$")) and t.top > page.h * 0.9
+        -- arabic or roman: the front matter (abstracts, contents) is numbered i, ii, ...; in the lower
+        -- fifth, as off-template geometries set the number well above the page edge (2021-peter: at 85%),
+        -- and the page's lowest run: a number in a table's last row is text, and so is its overflow
+        local pagenum = (t.text:match("^%s*%d+%s*$") or t.text:match("^%s*[ivxlcIVXLC]+%s*$")) and t.top > page.h * 0.8 and t.top >= lowest - 1
         local margin_note = not final and t.left > edge - 6 * MM
         if f and f.size >= 9 and not pagenum and not margin_note then
           l = math.min(l, t.left); r = math.max(r, t.left + t.w); tp = math.min(tp, t.top); b = math.max(b, t.top + t.h)
@@ -278,7 +320,26 @@ rule("pdf-parts", "pdf", "check", "submit", "the parts we require are in the PDF
     if not found then fail(nil, nil, "missing from the PDF: " .. alt:gsub("|", " or ")) end
   end
   for _, f in ipairs(p.forbids) do if text:find(f, 1, true) then warn(nil, nil, f .. " is in the PDF; the TDK call says to leave the student declaration out") end end
-  if not (text:find("Contents", 1, true) or text:find("Tartalomjegyzék", 1, true)) then fail(nil, nil, "no table of contents") end
+  -- Word heads it "Table of contents" or "Tartalom". The bare word opens many a Hungarian sentence
+  -- and heads many a table column, so it counts only on its own line in the first ten pages, with
+  -- an entry ending in a page number among the three lines after it
+  local function word_toc()
+    local pageno = 1
+    local ls = {}
+    for l in (text:gsub("\f", "\n\f")):gmatch("[^\n]+") do
+      if l:find("\f", 1, true) then pageno = pageno + 1; l = l:gsub("\f", "") end
+      if pageno > 10 then break end
+      if l:match("%S") then ls[#ls + 1] = l end
+    end
+    for i, l in ipairs(ls) do
+      if l:match("^%s*Tartalom%s*$") then
+        for j = i + 1, math.min(i + 3, #ls) do
+          if ls[j]:match("%S[%.%s][%.%s]+%d+%s*$") then return true end
+        end
+      end
+    end
+  end
+  if not (text:find("Contents", 1, true) or text:find("Table of contents", 1, true) or text:find("Tartalomjegyzék", 1, true) or word_toc()) then fail(nil, nil, "no table of contents") end
   if not (text:find("Budapest University of Technology", 1, true) or text:find("Budapesti Műszaki", 1, true)) then fail(nil, nil, "the title page does not name the university") end
   for _, m in ipairs({ "[link?]", "[?]", "[missing]", "[citation needed]" }) do
     if text:find(m, 1, true) then fail(nil, nil, m .. " is printed in the PDF: a placeholder left in the text, or an undefined citation") end

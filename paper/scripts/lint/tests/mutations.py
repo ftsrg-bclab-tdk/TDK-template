@@ -20,6 +20,7 @@ student's paper keeps the file but never runs it.
 """
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -84,6 +85,13 @@ def second_evaluation(d):
     sub("draft.tex", "\\include{content/05-evaluation}\n", "\\include{content/05-evaluation}\n\\include{content/05-more}\n")(d)
 
 
+def shared_conclusion(d):
+    """The conclusion moves into the evaluation's file, which has no threats to validity heading."""
+    sub("content/05-evaluation.tex", "\\section{Threats to validity}\\label{sec:validity}", "")(d)
+    append("content/05-evaluation.tex", (d / "content/07-conclusion.tex").read_text())(d)
+    sub("draft.tex", "\\include{content/07-conclusion}\n", "")(d)
+
+
 def track(rel):
     """A git checkout that tracks a build output."""
     def f(d):
@@ -142,23 +150,66 @@ def tag_line(rel, n, comment):
     return f
 
 
-def pdf_with(rel, lines):
+PDF_PAD = bytes.fromhex("28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A")
+
+
+def rc4(key, data):
+    s, j = list(range(256)), 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out, i, j = bytearray(), 0, 0
+    for c in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(c ^ s[(s[i] + s[j]) % 256])
+    return bytes(out)
+
+
+def pdf_with(rel, lines, fonts=("Helvetica", "Courier"), locked=False):
     """A one-page PDF of the given (y, text) lines in 12 pt Helvetica at x = 72, or (y, text, size,
     x) runs, or (y, text, size, x, 2) runs in Courier, as a listing's run is, for the PDF rules,
-    which read what pdftotext and pdftohtml see: a built PDF cannot be mutated in place."""
+    which read what pdftotext and pdftohtml see: a built PDF cannot be mutated in place. fonts are
+    the page's fonts /F1, /F2, ..., none of them embedded: a base font name each, or "Type3" for a
+    Type 3 font of one glyph, a filled square for the letter a. locked encrypts it (RC4, 40 bits, an
+    empty user password) with copying forbidden, which pdftohtml refuses unless told -nodrm."""
     def f(d):
         body = "".join(f"BT /F{font} {size} Tf {x} {y} Td ({t.replace('(', '').replace(')', '')}) Tj ET\n" for y, t, size, x, font in ((*l, 12, 72, 1)[:5] if len(l) == 2 else (*l, 1)[:5] if len(l) == 4 else l for l in lines))
+        res = " ".join(f"/F{i} {4 + i} 0 R" for i in range(1, len(fonts) + 1))
         objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
-                f"<< /Length {len(body)} >>\nstream\n{body}endstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-                "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>"]
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << {res} >> >> >>",
+                f"<< /Length {len(body)} >>\nstream\n{body}endstream"]
+        extra = []
+        for n in fonts:
+            if n == "Type3":
+                glyph = "1000 0 0 0 750 750 d1 0 0 750 750 re f\n"
+                extra.append(f"<< /Length {len(glyph)} >>\nstream\n{glyph}endstream")
+                objs.append(f"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a {4 + len(fonts) + len(extra)} 0 R >> "
+                            "/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] /Resources << >> >>")
+            else:
+                objs.append(f"<< /Type /Font /Subtype /Type1 /BaseFont /{n} >>")
+        objs += extra
+        trailer = ""
+        if locked:
+            perms, fid = -20, b"0123456789abcdef"  # print, modify and annotate, but not copy
+            owner = rc4(hashlib.md5(b"owner" + PDF_PAD[:27]).digest()[:5], PDF_PAD)
+            key = hashlib.md5(PDF_PAD + owner + perms.to_bytes(4, "little", signed=True) + fid).digest()[:5]
+            for i, o in enumerate(objs, 1):
+                if "\nstream\n" in o:
+                    head, data = o.split("\nstream\n", 1)
+                    data = data[:-len("endstream")].encode("latin-1")
+                    okey = hashlib.md5(key + i.to_bytes(3, "little") + b"\0\0").digest()[:10]
+                    objs[i - 1] = f"{head}\nstream\n{rc4(okey, data).decode('latin-1')}endstream"
+            objs.append(f"<< /Filter /Standard /V 1 /R 2 /O <{owner.hex()}> /U <{rc4(key, PDF_PAD).hex()}> /P {perms} >>")
+            trailer = f" /Encrypt {len(objs)} 0 R /ID [<{fid.hex()}> <{fid.hex()}>]"
         out, offsets = "%PDF-1.4\n", []
         for i, o in enumerate(objs, 1):
             offsets.append(len(out))
             out += f"{i} 0 obj\n{o}\nendobj\n"
         xref = len(out)
         out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
-        out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R{trailer} >>\nstartxref\n{xref}\n%%EOF\n"
         (d / rel).write_bytes(out.encode("latin-1"))
     return f
 
@@ -273,6 +324,18 @@ MUTATIONS = [
         "  \\begin{tikzpicture}\\node[draw] (h) {Holder}; \\node[draw, right=of h] {Registry};\\end{tikzpicture}"), "◑ Architecture figure\n    help: the caption is still a TODO"),
     ("a cost section is the scalability section", "essentials", sub("content/05-evaluation.tex", "\\section{Scalability (RQ2)}\\label{sec:scalability}", "\\section{Cost (RQ2)}"), "add \\label{sec:scalability}"),
     ("a section found by its heading", "essentials", sub("content/05-evaluation.tex", "\\section{Threats to validity}\\label{sec:validity}", "\\section{Threats to validity}"), "add \\label{sec:validity}"),
+    # an evaluation that ends in "Discussion and limitations" holds its threats to validity there; the conclusion's limitations list is another role's
+    ("threats to validity found under a limitations heading", "essentials", sub("content/05-evaluation.tex", "\\section{Threats to validity}\\label{sec:validity}", "\\section{Discussion and limitations}"), "Threats to validity found by its heading"),
+    # an evaluation and a conclusion in one file: the conclusion's "Limitations and future work" carries sec:future, so it is that row's, and the safe fix leaves it alone
+    ("the conclusion's limitations in a shared file are not the threats to validity", "essentials", shared_conclusion, "add a section \\section{Threats to validity}\\label{sec:validity} to the evaluation"),
+    # a topic with no adversary states its fault or hazard classes, and the threats row reads them as its prose; "Default" is no fault
+    ("fault classes stand in for the threats", "essentials", sub("content/03-approach.tex", "\\begin{threats}\n  \\item\\label{thr:example} \\textbf{TODO Malicious participant.} A participant who \\dots\n\\end{threats}", "\\paragraph{Fault model.}\nA replica may crash and restart, and a link may drop or reorder messages."), 'written as prose under "Fault model."'),
+    ("hazard classes stand in for the threats", "essentials", sub("content/03-approach.tex", "\\begin{threats}\n  \\item\\label{thr:example} \\textbf{TODO Malicious participant.} A participant who \\dots\n\\end{threats}", "\\paragraph{Hazards.}\nA sensor may report a stale reading, and the actuator may stick open."), 'written as prose under "Hazards."'),
+    # a design heading that names fault tolerance is no fault class, neither as the list's prose nor as the heading to move items from
+    ("fault-tolerant replication is no fault class", "essentials", sub("content/03-approach.tex", "\\begin{threats}\n  \\item\\label{thr:example} \\textbf{TODO Malicious participant.} A participant who \\dots\n\\end{threats}", "\\section{Fault-tolerant replication}\nEach replica applies the same log, so any two answer the same query alike."), "add a threats list"),
+    ("Byzantine fault tolerance is no fault class", "essentials", sub("content/03-approach.tex", "\\begin{threats}\n  \\item\\label{thr:example} \\textbf{TODO Malicious participant.} A participant who \\dots\n\\end{threats}", "\\section{Byzantine fault tolerance}\nEach replica applies the same log, so any two answer the same query alike."), "add a threats list"),
+    ("a fault tolerance heading is no place to move threats from", "essentials", append("content/03-approach.tex", "\\section{Byzantine fault tolerance}\nEach replica applies the same log, so any two answer the same query alike."), "!has a heading \"Byzantine"),
+    ("a default is no fault class", "essentials", sub("content/03-approach.tex", "\\begin{threats}\n  \\item\\label{thr:example} \\textbf{TODO Malicious participant.} A participant who \\dots\n\\end{threats}", "\\paragraph{Default settings.}\nThe verifier keeps the issuer list it was started with."), "!written as prose under"),
     ("a written setup without the artifact's DOI", "essentials", replace_line(EVAL, SETUP, words(120)), "◕ Setup and artifact\n    help: cite the archived artifact"),
     ("a written setup with the artifact's DOI", "essentials", both(replace_line(EVAL, SETUP, words(120) + " The code is archived~\\cite{artifact}."), ZENODO), "evaluation ◔◔●◔◔◔◔"),
     ("a paper's DOI is not the artifact", "essentials", both(replace_line(EVAL, SETUP, words(120) + " Clocks follow~\\cite{lamport1978time}."), ZENODO), "◕ Setup and artifact\n    help: cite the archived artifact"),
@@ -567,6 +630,27 @@ MUTATIONS = [
     ("a gap marker printed in the final build fails", "pdf-parts", pdf_with("tiny.pdf", [(700, "Proving takes [missing] on a laptop.")]), "[missing] is printed in the PDF", {"args": "--doc tiny --phase submit"}),
     ("a todo printed in the final build fails", "pdf-parts", pdf_with("tiny.pdf", [(700, "TODO: the proving time")]), "1 TODO still printed in the PDF", {"args": "--doc tiny --phase submit"}),
     ("a todo printed in the draft is a notice", "pdf-parts", pdf_with("draft.pdf", [(700, "TODO: the proving time")]), "the draft shows them", {"args": "--doc draft --phase submit"}),
+    # a Type 3 font, as a figure export brings, prints in the cases seen: a warning that names the export setting, not a failure
+    ("a Type 3 font is a warning", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (650, "aaa", 12, 72, 3)], ("Helvetica", "Courier", "Type3")), " warn 1 Type 3 font", {"args": "--doc tiny --phase submit"}),
+    # pdf_with's page declares Helvetica and Courier, neither embedded, and draws only the first: a figure export declares fonts it never draws
+    ("a font that draws text and is not embedded fails", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "FAIL font not embedded: Helvetica", {"args": "--doc tiny --phase submit"}),
+    # pdffonts prints a name with its spaces, and the name is read by the header's columns
+    ("a font name with spaces that draws text and is not embedded fails", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")], ("Times#20New#20Roman", "Courier")), "FAIL font not embedded: Times New Roman", {"args": "--doc tiny --phase submit"}),
+    # a PDF that forbids copying its text is read all the same, so its fonts are known to draw text or not
+    ("a copy-locked PDF still reports its fonts that are not embedded", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")], locked=True), "FAIL font not embedded: Helvetica", {"args": "--doc tiny --phase submit"}),
+    ("a font declared but never drawn is not a finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text.")]), "!font not embedded: Courier", {"args": "--doc tiny --phase submit"}),
+    # the title and the author metadata are two errors, so one finding for Helvetica's two font objects is three
+    ("a font name in several font objects is one finding", "pdf-file", pdf_with("tiny.pdf", [(700, "Some text."), (680, "More text.", 12, 72, 2)], ("Helvetica", "Helvetica", "Courier")), "3 error(s)", {"args": "--doc tiny --phase submit"}),
+    # the body font's family, read from the PDF: serifs off the usual list are serifs, and cm-super's sans is still not one
+    ("Junicode is a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("Junicode",)), "body font is Junicode, a serif", {"args": "--doc tiny --phase submit", "exit": 0}),
+    ("cm-super's roman is a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("SFRM1200",)), "body font is SFRM1200, a serif", {"args": "--doc tiny --phase submit", "exit": 0}),
+    ("cm-super's sans is not a serif", "pdf-font", pdf_with("tiny.pdf", pitched([14] * 12), ("SFSS1200",)), "body font SFSS1200 is not a serif", {"args": "--doc tiny --phase submit", "exit": 1}),
+    # a Word table of contents is headed "Table of contents" or "Tartalom"; the bare word on its own line, as "Tartalom" opens many a sentence
+    ("a table of contents headed in Word's English", "pdf-parts", pdf_with("tiny.pdf", [(700, "Table of contents")]), "!no table of contents", {"args": "--doc tiny --phase submit"}),
+    ("a table of contents headed in Word's Hungarian", "pdf-parts", pdf_with("tiny.pdf", [(700, "Tartalom"), (680, "1 Bevezetes ............ 3")]), "!no table of contents", {"args": "--doc tiny --phase submit"}),
+    # a column headed Tartalom stands alone on its line too: its rows end in no page number
+    ("a table column headed Tartalom is no table of contents", "pdf-parts", pdf_with("tiny.pdf", [(700, "Tartalom"), (680, "A kulcs es a lejarat ideje")]), "no table of contents", {"args": "--doc tiny --phase submit"}),
+    ("the word Tartalom in a sentence is no table of contents", "pdf-parts", pdf_with("tiny.pdf", [(700, "Tartalom alapu szures")]), "no table of contents", {"args": "--doc tiny --phase submit"}),
     ("pdf-parts without a PDF is skipped", "pdf-parts", lambda d: None, "skipped", {"args": "--doc nosuchdoc --phase submit", "fresh": True}),
     # a math script is set small by design and touches its base; a figure label stands alone
     ("a math subscript is not small text", "pdf-smalltext", pdf_with("tiny.pdf", [(700, "w", 10, 72), (698, "t+1", 6, 80)]), "!below 10 pt", {"args": "--doc tiny --phase submit", "exit": 0}),
@@ -575,6 +659,10 @@ MUTATIONS = [
     ("the line pitch is the most common pitch, not the median", "pdf-spacing", pdf_with("tiny.pdf", pitched([14, 14, 20, 26, 14, 20, 26, 14, 14, 20, 26, 14, 20, 26, 14, 20, 26, 14, 20, 26, 20])), "pitch=14.0pt", {"args": "--doc tiny --phase submit", "exit": 0}),
     # a page number low on the page is not text in the margin, in roman numerals too (the abstracts' i, ii)
     ("a roman page number is not text in the bottom margin", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 12) + [(10, "ii")]), "!on page 1;", {"args": "--doc tiny --phase submit"}),
+    # a page number above the page's last tenth (an off-template page geometry) is not the text's edge either: text ending 42 mm up fails even with a number at 32 mm
+    # a lone number in the lower fifth that is not the page's lowest run, such as a table's last cell, is text: here it overflows the right margin
+    ("a number above the page number is text", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 12) + [(150, "123456", 12, 520), (40, "3")]), "right margin is 12.3", {"args": "--doc tiny --phase submit"}),
+    ("a page number well above the page edge does not hide a wide bottom margin", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 47) + [(92, "27")]), "bottom margin is at least 4", {"args": "--doc tiny --phase submit", "exit": 1}),
     # a listing's last run starts past the text column: text at submit, where no margin note is left, and taken for a note in a draft
     ("a listing run past the column is text at submit", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 12) + [(400, "values and th", 12, 470, 2)]), "right margin is 10.9", {"args": "--doc tiny --phase submit"}),
     ("a run past the column is a margin note in a draft", "pdf-margins", pdf_with("tiny.pdf", pitched([14] * 12) + [(400, "values and th", 12, 470, 2)]), "!right margin is 10.9", {"args": "--doc tiny --phase polish"}),
