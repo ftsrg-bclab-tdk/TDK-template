@@ -489,3 +489,10 @@
 \newcommand{\gapno}{\textcolor{red!70!black}{$\times$}}
 \newcommand{\gapna}{--}
 \newcommand{\gaplegend}{\gapyes{} meets the requirement, \gappartial{} partially, \gapno{} does not, \gapna{} not applicable}
+
+% The conference round, from \conferenceround in draft.tex: tdk (the faculty conference) or otdk
+% (the national one). \ifotdk picks the OTDK cover and title page and adds the Rezümé.
+\newif\ifotdk
+\providecommand{\conferenceround}{tdk}
+\edef\tdkroundgiven{\conferenceround}\edef\tdkroundotdk{otdk}
+\ifx\tdkroundgiven\tdkroundotdk\otdktrue\fi

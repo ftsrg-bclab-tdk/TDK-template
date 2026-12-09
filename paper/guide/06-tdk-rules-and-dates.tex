@@ -116,6 +116,38 @@ The \texttt{companion} rule of the lint (\cref{guide:code:paperci}) fails on a c
 
 \paragraph{A weakness in a deployed system.} If your work finds a vulnerability in a product, a service or a deployed protocol that others use, tell your advisors first, then notify the owner privately and give them time to fix it before the paper or its code becomes public. Say in the paper that the owner was notified and when, and leave out what would let a reader exploit an unfixed system.
 
+\section{The OTDK}\label{guide:tdk:otdk}
+A placement at the faculty conference can nominate the paper to the national conference, the OTDK (Országos Tudományos Diákköri Konferencia; \cref{guide:tdk:dates}). The 38th OTDK is held at PPKE ITK, Budapest, on 22--24 March 2027. Our papers go to its Informatics section (Informatikatudományi Szekció). Its rules are in the \href{https://otdk.hu/kezdolap/otdk-2027/szekciok-felhivasai/informatikatudomanyi-szekcio-2/}{section's call}, its \href{https://otdk.hu/wp-content/uploads/2026/05/38OTDK_Informatikatudomanyi_Szekcio_felhivas_1_sz_melleklet.pdf}{annex~1}, and the \href{https://otdk.hu/kezdolap/otdk-2027/kozponti-felhivas-2027/}{central call}. This section summarises them; the call wins where they differ.
+
+\paragraph{Dates.} Upload the paper and choose the section within 30 days of the OTDT's e-mail confirming that your institution's results were received. The upload is not yet the entry. Entry closes on \textbf{13 January 2027 (Wednesday), 16:00 CET}.
+
+\paragraph{The same paper.} The OTDK paper must be identical to the one that earned the nomination at the faculty conference, except for three things: the cover, the title page, and the three declarations of the appendix (the Rezümé, the AI declaration and the Eredménynyilatkozat). Do not fix typos, add results or rewrite a chapter. Tag the commit you uploaded to the faculty portal (\texttt{git tag tdk-submitted}) and check before the OTDK upload that \texttt{git diff tdk-submitted -- paper/content} touches only \texttt{rezume.tex}, \texttt{contribution-statement.tex} and \texttt{09-ai-declaration.tex}. Results you reached after the faculty conference may be mentioned in the OTDK talk, if you say clearly that they are not part of the paper.
+
+\paragraph{Switching the paper to the OTDK.} Set \texttt{\textbackslash conferenceround} in \texttt{draft.tex} to \texttt{otdk}. The build then prints the OTDK cover and title page instead of the TDK title page, and adds the Rezümé before the Eredménynyilatkozat. A paper started from an older template copies \texttt{content/rezume.tex} and the new lines of \texttt{include/tdk-variables.tex} from the template first. The \texttt{otdk} lint rule (\cref{guide:code:paperci}) then checks what the call counts.
+\begin{itemize}
+  \item \textbf{Cover} (külső borító): the words \enquote{TDK-dolgozat} and the authors' names. If a scholarship or programme that funds your OTDK attendance asks to be named, put its sentence in \texttt{\textbackslash tdktamogatas}; it prints as a footnote on the cover.
+  \item \textbf{Title page} (címlap): the institution, faculty and department where the paper was written; each author's name and year of study (\texttt{\textbackslash tdkevfolyamA}); each advisor's name and position (\texttt{\textbackslash tdkkonzulensbeosztasA}); the exact title, as it stands in the OTDT online system; and the date of the faculty conference that nominated the paper (\texttt{\textbackslash tdkkonferenciadatum}). The variables are in \texttt{include/tdk-variables.tex}, in the paper's language.
+  \item \textbf{Rezümé}: 800--2500 characters in four parts of at least 200 characters each: why the research was needed, the methods, your own results set apart from those of your advisors and the research group, and the main conclusions. It must not report anything you achieved after the faculty conference. Write it in Hungarian if Hungarian is your mother tongue or the language of your studies; otherwise it may be in English. Paste the same text into the OTDT system with five keywords that are not in the title.
+  \item \textbf{AI declaration} (MI-nyilatkozat): every AI tool you used and what you used it for, such as language correction, figures or code, agreed with your advisors. The OTDK asks for prompts only when a prompt is itself a contribution of the paper. The faculty form the template already contains (\cref{guide:writing:ai}) asks for more and covers this; keep it in English or Hungarian.
+  \item \textbf{Eredménynyilatkozat}: 2000--4000 characters on which results are yours and which are your advisors' or the research group's, which matters most when the results are published with co-authors. The template's statement (\texttt{content/contribution-statement.tex}) is this declaration; check its length.
+\end{itemize}
+The lint counts characters, spaces included, from the source text with the commands and run-in headings removed. The OTDT system counts the text you paste, so leave a margin of a few dozen characters at either limit.
+
+\paragraph{The file.} A single PDF of at most 10~MB; no printed copy. You may upload one supplementary file of at most 10~MB, such as test data, representative results, or anything that supports the results or helps reproduce the work. The call sets no font, spacing, margin or page limit, so the TDK paper's form stands.
+
+\paragraph{Language.} The paper may be in Hungarian or English. If Hungarian is your mother tongue or the language of your studies, you present in Hungarian, even with an English paper.
+
+\paragraph{Other rules.}
+\begin{itemize}
+  \item Every paper is checked for plagiarism. Your own earlier work, a conference paper included, may be reused only with a citation.
+  \item Someone entering several papers declares at entry that they do not overlap substantially. A paper enters once, in one section.
+  \item Document the source and the publication status of every dataset you use. Only public or legally publishable data may be used, and a confidential paper cannot enter.
+  \item At entry, choose one of the 19 topics of the call. If you have obtained, or expect to obtain in the semester of entry, your final certificate (abszolutórium), give its date.
+  \item Present in person. Online presentation needs an advance request and a video recording sent at least three days before the conference.
+\end{itemize}
+
+\paragraph{Scoring.} Two reviewers score the paper out of 50 points: novelty and quality of work, topic and content, how well the results are supported, the literature, form and style, and the scientific value and publishability of the results. The talk is 12 minutes, followed by 8 minutes of discussion, and a jury scores it out of 50. The reviews are published in the OTDT system a week before the conference; prepare the discussion from them.
+
 \section{The review sheet}\label{guide:tdk:sheet}
 The bundled 2025 review sheet (bírálói lap), saved in \texttt{docs/}, is a reference; check the current faculty call for the applicable sheet. It awards 35 points across five criteria: A form and style, B figures and literature, C topic, D originality and soundness, and E introduction and evaluation. \Cref{guide:chapters} explains how to argue relevance, non-triviality, novelty and correctness throughout the paper. Each of its sections quotes the sheet's lower steps, the ones a weak chapter lands on, so you can assess your work in the reviewer's wording. The top scores are defined as follows:
 \begin{description}[noitemsep]
