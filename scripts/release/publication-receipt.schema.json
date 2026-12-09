@@ -47,7 +47,8 @@
               "staged",
               "publishing",
               "published",
-              "outcome_unknown"
+              "outcome_unknown",
+              "abandoned"
             ]
           },
           "deposition_id": {
