@@ -17,6 +17,12 @@ from ci.results import interpret
 from ci.evidence import validate_runtime, uses_tlc
 
 
+# Without --runtime, check() would otherwise report a bare "Runtime identity mismatch".
+MISSING_TLC_RECEIPT = ("TLC runtime receipt missing: this profile runs tlc.py, which needs a resolved TLC/JVM receipt. "
+                       "From the repository root, create one with `python3 scripts/ci/runtime.py snapshot --component proof "
+                       "--out .project/proof-runtime.json`, then rerun this check with `--runtime .project/proof-runtime.json`")
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -103,6 +109,33 @@ def doctor(root, config, config_digest):
             "scope": "configuration and executable discovery; no component or service access verified"}
 
 
+def clean_outputs(root, component, steps):
+    """Remove the declared outputs of the steps about to run, and nothing else.
+
+    Paths resolve inside the component directory (no symlinks, no escape), tracked
+    files are refused, and only directories emptied by the removal are pruned.
+    """
+    cwd = inside(root, component["cwd"])
+    removed = []
+    for step in steps:
+        for relative in dict.fromkeys([*step["outputs"], *([step["result_file"]] if "result_file" in step else [])]):
+            path = inside(cwd, relative)
+            if not (path.exists() or path.is_symlink()):
+                continue
+            if git(root, "ls-files", "-z", "--", str(path.relative_to(root))):
+                raise ValueError("Refusing to clean a tracked output: " + relative)
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            removed.append(relative)
+            for parent in path.parents:
+                if parent == cwd or any(parent.iterdir()):
+                    break
+                parent.rmdir()
+    return removed
+
+
 def run_check(root, component, step, output, strict, mode="ordinary", runtime=None):
     cwd = inside(root, component["cwd"])
     result_file = inside(cwd, step["result_file"]) if "result_file" in step else None
@@ -153,13 +186,15 @@ def run_check(root, component, step, output, strict, mode="ordinary", runtime=No
     return result
 
 
-def check(root, config, config_digest, plan, output, runtime=None, config_path="project.json"):
+def check(root, config, config_digest, plan, output, runtime=None, config_path="project.json", clean=False):
     if not config["repository"]:
         raise ValueError("Configure repository identity before checking")
     ci_repo = os.environ.get("GITHUB_REPOSITORY")
     if ci_repo and ci_repo.lower() != config["repository"].lower():
         raise ValueError("Configured repository differs from this GitHub run")
-    output.mkdir(parents=True, exist_ok=False)
+    if output.exists() or output.is_symlink():
+        raise ValueError("Report directory already exists: " + str(output) + "; pass a new --report-dir or delete it")
+    output.mkdir(parents=True)
     report = {"schema": "project-checks/v1", "source": plan["source"],
               "configuration": {"project_config_sha256": config_digest, "dependency_plan_sha256": digest(plan)},
               "control": {"checker_sha256": digest({str(p.relative_to(Path(__file__).parent)): file_hash(p) for p in [Path(__file__), *sorted(Path(__file__).parent.joinpath('ci').glob('*.py'))]})},
@@ -201,7 +236,7 @@ def check(root, config, config_digest, plan, output, runtime=None, config_path="
             if any(report["components"][d]["gate_outcome"] != "pass" for d in component["depends_on"] if plan["components"][d]["selected"]):
                 result.update(outcome="unknown", reason="dependency did not pass")
                 continue
-            mode = plan["profile"] or (plan["mode"] if (plan["mode"] == "submit" and name == "paper" or plan["mode"] == "full" and name == "benchmark") else "ordinary")
+            mode = plan["profile"] or (plan["mode"] if (plan["mode"] == "submit" and name == "paper" or plan["mode"] == "full" and (name == "benchmark" or "full" in component["profiles"])) else "ordinary")
             component_output = output / name
             component_output.mkdir()
             try:
@@ -213,7 +248,11 @@ def check(root, config, config_digest, plan, output, runtime=None, config_path="
                 if mode not in component["profiles"]:
                     raise ValueError("No configured profile: " + mode)
                 if uses_tlc(component["profiles"][mode]):
+                    if runtime is None:
+                        raise ValueError(MISSING_TLC_RECEIPT)
                     validate_runtime(runtime, plan["source"]["tested_sha"], config_digest, name, require_tlc=True)
+                if clean:
+                    result["cleaned"] = clean_outputs(root, component, component["profiles"][mode])
                 for step in component["profiles"][mode]:
                     try:
                         record = run_check(root, component, step, component_output, mode == "submit", mode, runtime)
@@ -275,6 +314,8 @@ def main(argv=None):
     parser.add_argument("--draft", action="store_true")
     parser.add_argument("--report-dir", default=".project/checks")
     parser.add_argument("--runtime", type=Path)
+    parser.add_argument("--clean", action="store_true",
+                        help="Before running, remove the untracked declared outputs of the selected components' profile")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     try:
@@ -285,7 +326,7 @@ def main(argv=None):
             value = make_plan(root, config, config_digest, args)
             if args.operation == "check":
                 runtime = read_json(args.runtime)[0] if args.runtime else None
-                value = check(root, config, config_digest, value, inside(root, args.report_dir), runtime, args.config)
+                value = check(root, config, config_digest, value, inside(root, args.report_dir), runtime, args.config, args.clean)
         print(json.dumps(value, indent=2))
         return 1 if value.get("gate_outcome") in ("fail", "incomplete") or value.get("outcome") == "fail" else 0
     except (ValueError, OSError, subprocess.SubprocessError) as exc:

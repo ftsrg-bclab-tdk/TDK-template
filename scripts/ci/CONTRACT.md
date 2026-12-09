@@ -83,7 +83,9 @@ review evidence, including presenter notes. No remote publication is performed.
 ## Hosted workflows and separate badges
 
 `ci.yml` / **Project checks** owns automatic PR/default-branch work and manual
-component, strict-submit and full-benchmark runs. PRs test the head SHA; default
+component, strict-submit and full runs. A full run selects the `full` profile of the
+benchmark component and of any other component that declares one; the rest run
+`ordinary`. PRs test the head SHA; default
 branch pushes test the merged commit. Drafts get source feedback and an explicitly
 incomplete component report. Unknown/incomplete diffs select broadly.
 `ci/required` rejects missing, skipped or failed expected jobs. The source job

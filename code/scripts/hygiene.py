@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Publication hygiene: what must not reach a public repository or its Zenodo archive.
 
-Run by `just hygiene` in this component. In the standalone code repository, the `hygiene`
-workflow runs on every push. In the monorepo, root CI selects this component explicitly.
-Checks of the current tree fail the run. Checks of the history only warn, because history is not
-rewritten; `--strict` makes them fail too, as an optional local check.
+Run by `just hygiene` in this component, and by the root `hygiene` workflow
+(.github/workflows/hygiene.yml) on every push and pull request. Checks of the current tree fail
+the run. Checks of the history only warn, because history is not rewritten; `--strict` makes
+them fail too, as an optional local check.
 
 The legacy `--publish` gate is retired. Use the root selective-release preparation and manual
 publication workflows; the research repository remains private. See scripts/release/README.md
 at the repository root and this component's scripts/publishing-checklist.md.
 
-Secrets are gitleaks' job (see .github/workflows/hygiene.yml); this script covers the rest.
+Secrets are gitleaks' job, in the same root workflow over the whole history; this script covers
+the rest.
 """
 import argparse, datetime, functools, json, os, re, shutil, subprocess, sys, unicodedata
 from pathlib import Path
@@ -174,9 +175,11 @@ def check_files(tracked):
                if shutil.which("just") and just else re.findall(r"^([A-Za-z0-9_-]+)\b[^\n=]*:(?!=)", just, re.M))
     if just and "reproduce" not in recipes:
         report("error", "reproduce", "the justfile has no reproduce recipe; `just reproduce` regenerates every figure and table", "justfile")
-    workflows = "\n".join(read(f) for f in tracked if f.startswith(".github/workflows/"))
-    if not re.search(r"just reproduce --smoke", workflows):
-        report("warning", "smoke", "no workflow runs `just reproduce --smoke` on every push")
+    project = REPOSITORY_ROOT / "project.json"
+    code = json.loads(project.read_text(encoding="utf-8"))["components"]["code"] if project.is_file() else {}
+    if ["just", "reproduce", "--smoke"] not in [c["argv"] for c in code.get("profiles", {}).get("ordinary", [])]:
+        report("warning", "smoke", "the code component's ordinary profile in project.json does not run "
+               "`just reproduce --smoke`")
 
 
 def check_zenodo():
@@ -271,8 +274,8 @@ def check_docker_release(tracked):
             report("error", "lockfile", f"commit the lockfile ({' or '.join(LOCKFILES[name])}) so the archive "
                    "records the versions you measured with", f)
     report("error", "retired-release-gate",
-           "component workflows are inactive in the monorepo; this legacy check cannot validate "
-           "publication wiring. Use root release-prepare.yml and publication.yml with verified artifacts")
+           "this legacy check cannot validate publication wiring. Use root release-prepare.yml "
+           "and publication.yml with verified artifacts")
 
 
 def check_secrets_and_ignores(tracked):

@@ -82,6 +82,28 @@ stdout remain nonempty required outputs. All declared outputs must be absent bef
 the command starts. Shared CI resolves TLC and the Java executable once per run and
 reuses the recorded paths and byte identities for every selected model command.
 
+### Running the check locally
+
+A TLC profile needs a runtime receipt that records the resolved TLC JAR and Java
+executable. Without `--runtime`, `project.py check` stops with "TLC runtime receipt
+missing". From the repository root, resolve once and pass the receipt:
+
+```sh
+python3 scripts/ci/runtime.py snapshot --component proof --out .project/proof-runtime.json
+python3 scripts/project.py check --component proof --runtime .project/proof-runtime.json
+```
+
+The receipt is bound to the checked-out commit and `project.json`. After either
+changes, the check fails with "Runtime identity differs from checked source/config".
+That is a stale receipt, not a missing one. To
+resolve again, delete `.project/proof-runtime.json` and `proof/.tools/`, then rerun
+the snapshot. The snapshot downloads the latest TLC release from GitHub.
+
+`project.py check` refuses to run over earlier results. To rerun it, pass `--clean`,
+which deletes this profile's declared outputs first, or delete `proof/results/`
+yourself. Each rerun also needs a new `--report-dir`, or the previous
+`.project/checks/` removed.
+
 Template maintainer source checks run `python3 proof/acceptance.py`, which resolves
 the public release in a fresh Git fixture and exercises the documented dispatcher
 profile, both native verdicts, an initial-state violation and shared runtime

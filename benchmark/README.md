@@ -51,3 +51,12 @@ runtime and run identity. A successful smoke run proves this workload executed
 and produced its report; it does not validate a paper's performance claims.
 Run full research measurements explicitly with declared hardware, dataset,
 method, repetitions and limits. Publish the selected evidence with those facts.
+
+`project.py check` refuses to run over earlier results. To rerun it, pass `--clean`,
+which deletes the selected profile's declared outputs first, or delete `results/`
+yourself. With `--mode full`, `--clean` deletes `results/full.json`, so copy full
+evidence you still need elsewhere before cleaning. Each rerun also needs a new
+`--report-dir`, or the previous `.project/checks/` removed.
+
+Measurements that run for hours need a lock, a journal and a way to survive
+logout. [RUNBOOK.md](RUNBOOK.md) describes that procedure.
