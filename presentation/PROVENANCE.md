@@ -118,7 +118,8 @@ that policy does not replace the artwork permission or inherited terms.
 ## Scoped license policy
 
 Martin accepted the reusable-source licensing policy in the monorepo coordinator
-session, recorded in `docs/monorepo-plan.md` at commit `25e50bc`:
+session, recorded in
+[`docs/monorepo-plan.md` at commit `25e50bc`](https://github.com/ftsrg-bclab-tdk/TDK-template/blob/25e50bc112251e4f3d0fbea55dbdca49840fc610/docs/monorepo-plan.md):
 
 - Original reusable code and tooling are MIT-licensed.
 - Original guide and slide prose are licensed under CC BY 4.0, with attribution
