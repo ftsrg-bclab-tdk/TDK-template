@@ -1,7 +1,9 @@
 """Classify changed paths using trusted template policies, without reading project content."""
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
+import subprocess
+import sys
 
 FIELDS = {'schema', 'template_repository', 'template_repository_id', 'template_files',
           'generated_files', 'mixed_files', 'project_roots', 'excluded_roots'}
@@ -70,6 +72,26 @@ def classify(policy, path):
     return 'unclassified'
 
 
+def unclassified(policy, paths):
+    """Tracked paths the policy does not cover; load_policy already rejects double classification."""
+    return [path for path in paths if classify(policy, path) == 'unclassified']
+
+
+def check_repository(root):
+    policy = load_policy((root/'template-ownership.json').read_bytes())
+    tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root).decode().split('\0')[:-1]
+    missing = unclassified(policy, tracked)
+    for path in missing:
+        print('Unclassified tracked file: ' + path, file=sys.stderr)
+    if missing:
+        raise ValueError(f'{len(missing)} tracked files lack ownership. Add each to template-ownership.json: '
+                         'template_files if template updates replace it, mixed_files if students also edit it, '
+                         'generated_files if template tooling regenerates it, or cover it with a '
+                         'project_roots (student-owned) or excluded_roots (never proposed) entry. '
+                         'See docs/template/template-maintenance.md in tdk-maintenance.')
+    print(f'Ownership covers all {len(tracked)} tracked files', flush=True)
+
+
 def upstream_decision(baseline, current, path, *, old_mode='100644', new_mode='100644', status='modified'):
     """Eligibility only; never permission to merge, disclose unchecked content or run code."""
     identity = ('template_repository', 'template_repository_id')
@@ -86,3 +108,11 @@ def upstream_decision(baseline, current, path, *, old_mode='100644', new_mode='1
     if before != 'template' or after != 'template':
         return {'eligible': False, 'reason': f'{before}/{after} ownership needs selection'}
     return {'eligible': True, 'reason': 'established template file in both trusted policies'}
+
+
+if __name__ == '__main__':
+    try:
+        check_repository(Path.cwd())
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)

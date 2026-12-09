@@ -78,7 +78,8 @@ PLACEHOLDERS = {
     "content/10-appendices.tex": {"d37a12cf5f3327116f40fcea522c9a04e9b9c74d13e5d6e8128409c8a7323209"},
     "bib/references.bib": {"aa367f4bb8122c640dfbcf888d5997e9921194240436d26d0e077879572fad21"},
     "include/macros.tex": {"fd2b1dfdec86191f8c6560a852672599103f67f6b630bb9880e5d9be02a743c0"},
-    "include/tdk-variables.tex": {"b2876ea6f4359eb40a4136dd23b60181a606afe44168caa17082587ceda4eeab"},
+    "include/tdk-variables.tex": {"b2876ea6f4359eb40a4136dd23b60181a606afe44168caa17082587ceda4eeab",
+                                  "961646d749e62f073dd9b8068259bec2ce4cc16813a2c15188708efdf3fd54ef"},
 }
 
 # Title-page metadata in draft.tex: the template's values, and the faculty's placeholder values,
@@ -329,8 +330,29 @@ def suggest(title):
     return None
 
 
-def plan(source, paper, labels=None, accept=False):
-    """Everything the import would do, computed without writing."""
+def hungarian(preamble):
+    """How the main file declares a Hungarian paper, or None. The faculty template's own switch is
+    \\input{include/thesis-hu} or include/thesis-en; without it, babel's last language, polyglossia's
+    main language or a class option decides."""
+    code = active(preamble)
+    switch = re.findall(r"\\input\{include/thesis-(hu|en)\}", code)
+    if switch:
+        return "\\input{include/thesis-hu}" if switch[-1] == "hu" else None
+    hu = r"\s*(magyar|hungarian)\s*"
+    babel = re.findall(r"\\usepackage\s*\[([^\]]*)\]\s*\{babel\}", code)
+    if babel and re.fullmatch(hu, babel[-1].split(",")[-1]):
+        return "babel's main language"
+    if re.search(r"\\set(main|default)language\s*(\[[^\]]*\])?\s*\{" + hu + r"\}", code):
+        return "polyglossia's main language"
+    options = re.search(r"\\documentclass\s*\[([^\]]*)\]", code)
+    if options and any(re.fullmatch(hu, o) for o in options[1].split(",")):
+        return "a \\documentclass option"
+    return None
+
+
+def plan(source, paper, labels=None, accept=False, english=False):
+    """Everything the import would do, computed without writing. A Hungarian paper is refused
+    unless english is set: this template builds English papers only."""
     labels = dict(labels or {})
     files, skipped = read_source(source)
     main = find_main(files)
@@ -339,13 +361,18 @@ def plan(source, paper, labels=None, accept=False):
     preamble, body = main_text[:begin], main_text[begin:]
     report = {"source": str(source), "main": main, "writes": [], "conflicts": [], "labels": [],
               "suggestions": [], "metadata": [], "notes": [], "lint": [], "skipped": sorted(skipped),
-              "left_out": [], "chapters": []}
+              "left_out": [], "chapters": [], "deletes": []}
     handled = {main}
-    language = "hu" if re.search(r"^[^%\n]*\\input\{include/thesis-hu\}", preamble, re.M) else "en"
+    declared = hungarian(preamble)
+    language = "hu" if declared else "en"
     report["language"] = language
-    if language == "hu":
-        report["notes"].append("The paper is Hungarian (include/thesis-hu). This template builds English papers: headings, "
-                               "captions and hyphenation will be English. Decide the paper's language with your advisors before importing.")
+    if declared and not english:
+        report["conflicts"].append("The paper is Hungarian (" + declared + "). This template builds English papers only: "
+                                   "headings, captions and hyphenation would become English. Decide the paper's language with "
+                                   "your advisors; to import it as English, accepting that change, rerun with --accept-english.")
+    elif declared:
+        report["notes"].append("The paper is Hungarian (" + declared + ") and is imported as English (--accept-english): "
+                               "headings, captions and hyphenation are now English.")
     options = re.search(r"^[^%\n]*\\documentclass\[([^\]]*)\]", preamble, re.M)
     if options and "12pt" not in options[1]:
         report["notes"].append("The faculty paper uses \\documentclass[" + options[1] + "]; the TDK call asks for 12 pt, which draft.tex keeps.")
@@ -370,7 +397,7 @@ def plan(source, paper, labels=None, accept=False):
             handled.add(path)
             if path.startswith("include/titlepage") and path != "include/titlepage-tdk.tex":
                 report["notes"].append("The faculty paper uses " + path + "; draft.tex keeps the TDK title page (include/titlepage-tdk). "
-                                       "For the OTDK, switch the \\include in draft.tex.")
+                                       "For the OTDK, set \\conferenceround in draft.tex to otdk.")
             if path == "include/declaration.tex":
                 report["notes"].append("Not imported: the thesis declaration (include/declaration.tex). The TDK has none; "
                                        "the AI declaration is content/09-ai-declaration.tex.")
@@ -616,13 +643,23 @@ def draft_changes(report, paper, main_text, extra_bib):
             pass  # an earlier import already wrote this list
         elif TEMPLATE_CHAPTERS in after:
             after = after.replace(TEMPLATE_CHAPTERS, lines, 1)
-            written = {w["target"] for w in report["writes"]}
-            left = [p for p in sorted(PLACEHOLDERS) if re.match(r"content/0[1-7]-", p) and p not in written and (paper / p).is_file()]
-            if left:
-                report["lint"].append("orphans (advice): the template skeletons " + ", ".join(left) + " are no longer in the "
-                                      "chapter list. Include one when you write that chapter, or delete it.")
         else:
             report["notes"].append("draft.tex's chapter list is no longer the template's; replace it by hand with:\n" + lines.rstrip())
+        # Template chapters the new list leaves out: still the template's bytes, they go; changed, they stay.
+        written = {w["target"] for w in report["writes"]}
+        included = set(re.findall(r"\\(?:include|input)\{([^}]*)\}", active(after)))
+        kept = []
+        for p in sorted(PLACEHOLDERS):
+            if not re.match(r"content/0[1-7]-", p) or p in written or p[:-4] in included or not (paper / p).is_file():
+                continue
+            current = (paper / p).read_bytes()
+            if sha(current) in PLACEHOLDERS[p] or current == skeleton(paper, p):
+                report["deletes"].append({"target": p, "before": sha(current)})
+            else:
+                kept.append(p)
+        if kept:
+            report["lint"].append("orphans (advice): " + ", ".join(kept) + " are no longer in the chapter list and hold "
+                                  "your changes, so they were kept. Include one when you write that chapter, or delete it.")
     if extra_bib:
         wanted = "\\bibliography{bib/references," + ",".join(extra_bib) + ",bib/zotero}"
         if TEMPLATE_BIBLIOGRAPHY in after:
@@ -668,6 +705,10 @@ def render(report, dry_run):
         out.append("  %-34s <- %-30s %s, %s" % (write["target"], write["source"], write["action"], how))
     if not report["writes"]:
         out.append("  (none)")
+    if report["deletes"]:
+        out += ["", "Template chapters" + (" that would be deleted" if dry_run else " deleted")
+                + " (unused, and still the template's skeleton text):"]
+        out += ["  " + d["target"] for d in report["deletes"]]
     if report["chapters"]:
         out += ["", "Chapters in reading order:"]
         for c in report["chapters"]:
@@ -715,7 +756,7 @@ def apply(report, paper):
     if report["conflicts"]:
         raise ValueError("Import refused; resolve the listed conflicts first. Nothing was written.")
     # Recheck every target before the first write, so an edit made since planning stops all of them.
-    for write in report["writes"]:
+    for write in report["writes"] + report["deletes"]:
         destination = paper / write["target"]
         current = sha(destination.read_bytes()) if destination.is_file() else None
         if current != write["before"]:
@@ -736,3 +777,5 @@ def apply(report, paper):
         finally:
             if os.path.exists(name):
                 os.unlink(name)
+    for delete in report["deletes"]:
+        (paper / delete["target"]).unlink()

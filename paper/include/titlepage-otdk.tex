@@ -1,58 +1,65 @@
-%% OTDK külső címlap
+%% OTDK külső borító és címlap. draft.tex includes this file instead of titlepage-tdk.tex when
+%% \conferenceround is otdk. What the two pages must show is set by the 38th OTDK Informatics
+%% section's annex 1, point 3; the guide's OTDK section (guide:tdk:otdk) quotes it.
+% A paper that predates these variables still builds; the otdk lint rule asks for them.
+\providecommand{\tdkkonferenciadatum}{\tbd{the date of the institutional TDK conference}}
+\providecommand{\tdktamogatas}{}
+
+%% Külső borító: the words "TDK-dolgozat" and the authors' names
 \begin{titlepage}
-  	$\;$ 
+	$\;$
 	\vspace{5cm}
-	
+
 	\begin{center}
 	\Huge
-	\textbf{TDK-dolgozat}\let\thefootnote\relax\footnote{A dolgozat bemutatását a XXXXXXXXX  ``Lorem ipsum dolor sit amet'' című program támogatta.}
+	\textbf{TDK-dolgozat}%
+	\if\relax\detokenize\expandafter{\tdktamogatas}\relax\else\let\thefootnote\relax\footnote{\tdktamogatas}\fi % a funding programme that asks to be named, if any
 	\end{center}
-	
+
 	\vspace{13cm}
-	
+
 	\Large
 	\hspace{8cm} \szerzo
-	
-	\hspace{8cm} \tdkszerzoB
-	
-	\hspace{8cm} \tdkev.
+
+	\if\relax\detokenize\expandafter{\tdkszerzoB}\relax\else\hspace{8cm} \tdkszerzoB\par\fi % second author, if any
+
+	\hspace{8cm} \tdkev
 \end{titlepage}
 
 \newpage
 \thispagestyle{empty}
 
 
-%% OTDK belső címlap
+%% Címlap: institution, faculty, department; authors and their year; advisors and their
+%% position; the exact title, as in the OTDT system; the date of the delegating conference
 \begin{titlepage}
-  \begin{center}  
+  \begin{center}
   \includegraphics[width=7cm]{./figures/bme_logo.pdf}
   \vspace{0.3cm}
-  
+
   \bme \\
   \vik \\
   \viktanszek \\
   \vspace{3.5cm}
-  
+
   \huge {\vikcim}
   \vspace{1.5cm}
-  
+
   \large {\textbf{\vikdoktipus}}
   \vfill
-    
-  {\Large 
-  	{\large \keszitette:} \\ \vspace{0.2cm}
-  	\szerzo \\ \tdkevfolyamA. évfolyam \\
-	\vspace{0.5cm}
-	\tdkszerzoB \\ \tdkevfolyamB. évfolyam \\
-  	\vspace{1.5cm}
-  	{\large \konzulens:} \\ \vspace{0.2cm}
-  	\vikkonzulensA,\\ \tdkkonzulensbeosztasA \\
-  	\vspace{0.5cm}
-  	\vikkonzulensB,\\ \tdkkonzulensbeosztasB \\
+
+  {\Large
+	{\large \keszitette:} \\ \vspace{0.2cm}
+	\szerzo \\ \evfolyamnev{} \tdkevfolyamA \\
+	\if\relax\detokenize\expandafter{\tdkszerzoB}\relax\else\vspace{0.5cm} \tdkszerzoB \\ \evfolyamnev{} \tdkevfolyamB \\\fi % second author, if any
+	\vspace{1.5cm}
+	{\large \if\relax\detokenize\expandafter{\vikkonzulensBVezeteknev}\relax\konzulens\else\konzulensek\fi:} \\ \vspace{0.2cm}
+	\vikkonzulensA, \tdkkonzulensbeosztasA \\
+	\if\relax\detokenize\expandafter{\vikkonzulensBVezeteknev}\relax\else\vspace{0.5cm} \vikkonzulensB, \tdkkonzulensbeosztasB \\\fi % second advisor, if any
   }
-  
+
   \vspace{2cm}
-  \large {\tdkev.}
-  
+  \large {\delegalokonferencia{} \tdkkonferenciadatum}
+
  \end{center}
 \end{titlepage}
